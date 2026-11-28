@@ -40,6 +40,8 @@ export interface LongSide {
   minPrice?: number;
   /** a fixed list of names instead of `universe` (still needs weeklies and the size test) */
   symbols?: string[];
+  /** names never bought (e.g. every ETF: data/skynet/etfs.txt) */
+  exclude?: string[];
   /** at most this share of the contract's open interest in one position (a liquidity limit for a big account; default none) */
   maxOiShare?: number;
 }
@@ -191,6 +193,7 @@ function rankNames(S: LongSide, inp: LongMondayInput, leveraged: Set<string>, no
     if (u === "funds" && !funds.has(sym)) return false;
     if (u === "report" && f.score === null) return false;
     if (S.symbols && !S.symbols.includes(sym)) return false;
+    if (S.exclude?.includes(sym)) return false;
     if (keys.some(({ k }) => f[k] === null || f[k] === undefined)) return false;
     return !S.filters || Object.entries(S.filters).every(([k, [lo, hi]]) => typeof f[k] === "number" && (lo === null || f[k]! >= lo) && (hi === null || f[k]! <= hi));
   });

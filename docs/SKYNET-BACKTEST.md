@@ -63,6 +63,7 @@ Every run trades the same account (`ACCOUNT` in `skynet/backtest.ts`), so runs c
 - **Lux** holds LEAPS calls only, no wheel (`levers.leaps`): calls about 400 days out at 0.70 delta on the 5 stocks Braum's ranking likes best, sized to 1x stock-like exposure, sold and reopened with 120 days left, names reviewed each quarter. About Jhin's return with twice the drawdown. The long-dated wheel and long puts lost in every form.
 - **Taric** is Azir with no covered calls plus Lux's book beside it.
 - **Ashe** is Jhin skipping event weeks: a name is left out when its front-week at-the-money IV is more than 1.05x the next expiry's (`levers.longs.calls.filters={"term":[null,1.05]}`), which is almost always an earnings week. Calls bought in those weeks lose on average; puts sold in them earn.
+- **Shen** is the round-10 live proposal: Varus's two tools at the risk study's size, Braum's book at 0.6x and Ashe's calls at 1% a week, both skipping ETFs (`exclude: ETFS`, the hand-made fund list in rulesets.ts). The rest sits in T-bills.
 - **Varus** is the round-9 toolkit champion: Braum's book at 0.7x (weeklies-at-the-time names only) plus Ashe's calls on top at 2.5% a week, in one account. The shares carry calm years like 2017 (where the calls lost); the calls carry the explosive ones.
 
 ## Variants and levers
@@ -152,6 +153,7 @@ The positions are kept apart from the wheel's short options (`longs` in the stat
 | features | `ret1w`, `ret4w`, `ret13w`, `vs50`, `vs200`, `pctB`, `rsi`, `offHigh`, `rv20`, `atrPct`, `rs4`, `rs13` (vs SPY), `mom12`, `smooth`, `vol` (as in the hold book), `iv`, `ivRank`, `ivrv`, `term`, `score` (the Sunday report's, null if not eligible), `stageN` (Leader 3 … Downtrend −2), the market (`spyVs200`, `spyRet4w`, `vix`), placebos `rand` and `fixed`. |
 | `takeProfit`, `stopLoss`, `wedExit` | Wednesday: sell a position up at least this share, down at least this share, or every position. A contract with no bid is held to Friday. |
 | `noLeveraged` | Leave out leveraged and inverse ETFs (default yes). |
+| `exclude` | Names never bought, e.g. `ETFS` (every fund in the universe; `universe: "stocks"` alone only drops the sector funds in `FUNDS`). The hold book takes the same field. |
 
 **Long-option study.** `npm run skynet -- longs-study --ruleset azir` writes `data/skynet/longs-<ruleset>.jsonl`: one row per name per week (names with weeklies passing the size test), with the features above and, for the call and the put at three strikes (at the money, \|delta\| ≈ 0.3 out, ≈ 0.7 in), the Monday fill and the return per dollar of premium held to Friday (`_fri`) or sold Wednesday (`_wed`). `data/skynet/tools/longs.js` prints returns by feature decile (train vs validate), `longtopk.js` screens a ranking rule compounded at a weekly budget, and `longconc.js` shows how much of a rule's profit comes from its best trades. Check a ranking idea there before a backtest.
 

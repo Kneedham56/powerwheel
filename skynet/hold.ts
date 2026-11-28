@@ -38,6 +38,8 @@ export interface HoldLevers {
   filters?: Record<string, [number | null, number | null]>;
   /** which names: "all" (stocks and funds), "stocks", "funds", or a fixed list */
   universe?: "all" | "stocks" | "funds" | string[];
+  /** names never bought (e.g. every ETF: data/skynet/etfs.txt) */
+  exclude?: string[];
   /** leave out leveraged and inverse ETFs (default true) */
   noLeveraged?: boolean;
   /** only names passing the report's size test (20-day dollar volume, default true; funds always pass) */
@@ -178,6 +180,7 @@ export function holdRanking(H: HoldLevers, inp: HoldInput, leveraged: Set<string
   const keys = (Array.isArray(H.rank) ? H.rank : [H.rank ?? "mom12"]).map((k) => ({ k: k.replace(/^-/, ""), low: k.startsWith("-") }));
   const pool = Object.entries(inp.feats).filter(([sym, f]) => {
     if (sym === "SPY" && u !== "all" && !Array.isArray(u)) return false;
+    if (H.exclude?.includes(sym)) return false;
     if (Array.isArray(u) ? !u.includes(sym) : u === "stocks" ? funds.has(sym) : u === "funds" ? !funds.has(sym) : false) return false;
     if ((H.noLeveraged ?? true) && leveraged.has(sym)) return false;
     if ((H.bigOnly ?? true) && !funds.has(sym) && !big.has(sym) && !Array.isArray(u)) return false;

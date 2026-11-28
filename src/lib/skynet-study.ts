@@ -30,7 +30,33 @@ export interface StudyRun {
   label: string;
   why: string;
 }
+/** A table in the report: plain cells; a cell starting with "+" or "-" followed by a digit is coloured as a gain/loss. */
+export interface ReportTable {
+  columns: string[];
+  rows: (string | number | null)[][];
+  note?: string;
+  /** the row index to highlight (e.g. the recommendation) */
+  highlight?: number[];
+}
+/** One block of the report: a heading, paragraphs, bullets and/or a table. `**bold**` works inside text. */
+export interface ReportBlock {
+  heading: string;
+  text?: string[];
+  bullets?: string[];
+  table?: ReportTable;
+  /** shown folded (click to open) */
+  folded?: boolean;
+}
+/** Skynet's report: the summary of all the research and the proposal, shown at the top of the Study tab. */
+export interface StudyReport {
+  title: string;
+  updated: string;
+  verdict: string;
+  blocks: ReportBlock[];
+}
+
 export interface StudyFile {
+  report?: StudyReport;
   updated?: string;
   intro?: string;
   compare?: string[];
