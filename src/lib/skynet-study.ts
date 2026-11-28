@@ -45,6 +45,11 @@ export interface PooledSection {
   /** the control row's label (default "Nasus (control)") */
   controlLabel?: string;
   rows: { label: string; variants: string[]; why?: string }[];
+  /** the prefix is a whole batch name ("Toolkit t4"), with no batch number after it */
+  exact?: boolean;
+  /** the period pooled (default 2018-01-01 → 2025-12-31) */
+  from?: string;
+  to?: string;
 }
 
 /** The pooled sections, whether study.json has one or a list. */
@@ -89,11 +94,11 @@ const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.l
 type Sum = RunSummary & { id: string };
 
 export function pooled(P: PooledSection, summaries: Sum[]): { rows: PooledRow[]; control: PooledRow | null; universes: number } {
-  const re = new RegExp(`^${esc(P.prefix)}\\d+( s(\\d+))? · (.*)$`);
+  const re = new RegExp(`^${esc(P.prefix)}${P.exact ? "" : "\\d+"}( s(\\d+))? · (.*)$`);
   // variant -> universe -> summary (summaries are newest first, so the first one seen wins)
   const by = new Map<string, Map<string, Sum>>();
   for (const s of summaries) {
-    if (s.from !== "2018-01-01" || s.to !== "2025-12-31") continue;
+    if (s.from !== (P.from ?? "2018-01-01") || s.to !== (P.to ?? "2025-12-31")) continue;
     const m = re.exec(s.name);
     if (!m) continue;
     const u = m[2] ? `s${m[2]}` : "full";

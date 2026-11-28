@@ -62,6 +62,8 @@ Every run trades the same account (`ACCOUNT` in `skynet/backtest.ts`), so runs c
 - **Zilean** is Azir with longer-dated puts (`levers.dte`): the Thursday/Friday expiry nearest 45 days out, the strike at 0.30 delta, bought back on the Wednesday with 21 days or fewer left. Lower drawdowns than Azir, lower return. It needs the long chains: `npm run skynet -- cache --long`.
 - **Lux** holds LEAPS calls only, no wheel (`levers.leaps`): calls about 400 days out at 0.70 delta on the 5 stocks Braum's ranking likes best, sized to 1x stock-like exposure, sold and reopened with 120 days left, names reviewed each quarter. About Jhin's return with twice the drawdown. The long-dated wheel and long puts lost in every form.
 - **Taric** is Azir with no covered calls plus Lux's book beside it.
+- **Ashe** is Jhin skipping event weeks: a name is left out when its front-week at-the-money IV is more than 1.05x the next expiry's (`levers.longs.calls.filters={"term":[null,1.05]}`), which is almost always an earnings week. Calls bought in those weeks lose on average; puts sold in them earn.
+- **Varus** is the round-9 toolkit champion: Braum's book at 0.7x (weeklies-at-the-time names only) plus Ashe's calls on top at 2.5% a week, in one account. The shares carry calm years like 2017 (where the calls lost); the calls carry the explosive ones.
 
 ## Variants and levers
 
@@ -167,6 +169,19 @@ Everything acts Monday at the close. Names are ranked like the hold and long-cal
 | `shortCalls` | Against each long call: `dte` (`[0, 7]` = this Friday's weekly), `target`, `delta`, `takeProfit`. The strike is at or above both the long call's strike and the price, and it expires before the long call. |
 
 Known approximations: with `mode: "add"`, the wheel's Monday sizing and the 2x margin cap leave the LEAPS book out.
+
+### Portfolio levers (`levers.portfolio`, skynet/portfolio.ts)
+
+The account split into sub-accounts ("sleeves"), each run by its own ruleset on its own share of the money and put back to its weight on a schedule. Each sleeve is simulated as its own $100k account in the same pass, then combined: sub-account values move with their sleeve's weekly return, money moves between them only on rebalance weeks (paying `cost` per dollar moved), weights over 1 in total borrow at the T-bill + the margin spread, and weights under 1 leave cash earning the T-bill. Weights are fixed: a portfolio never looks at results to choose them. Trades are listed at each sleeve's own size, tagged `[label]`. One JSON object, so it goes in a job file.
+
+| Field | What it does |
+|---|---|
+| `sleeves` | `[{ ruleset, set?, weight, label? }]`: a ruleset key, `--set`-style overrides, its share of the account |
+| `rebalance` | `weekly`, `monthly` (default, every 4 weeks), `quarterly`, `yearly` |
+| `cost` | per $ moved at a rebalance (default 0.001) |
+| `volTarget` | `{ target, cap, floor?, lookback? }`: scale every weight by target ÷ the portfolio's trailing annualized volatility (weeks before the rebalance only), clamped |
+
+A one-account overlay (`levers.hold` + `levers.longs` in `add` mode, like Varus) is cheaper than the same split as sub-accounts, because the calls are paid from the book's spare cash instead of borrowed money. The round-9 mixer (`data/skynet/toolkit/mix/mix.js`) does the same sub-account math over finished runs' weekly curves, for fast what-ifs; it matches the engine to 0.1 points.
 
 ### Sunday-report levers
 
