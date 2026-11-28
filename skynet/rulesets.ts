@@ -12,6 +12,7 @@ import type { AI, RULES } from "../src/lib/rules";
 import type { HoldLevers } from "./hold";
 import type { LongLevers } from "./longs";
 import type { LeapLevers } from "./leaps";
+import type { PortfolioLevers } from "./portfolio";
 import type { SwingLevers } from "./swing";
 
 /** Deep copy of a type with readonly and literal types widened, so variants can change any value. */
@@ -127,6 +128,11 @@ export interface Levers {
   dteClose?: number;
   /** Long-dated options (skynet/leaps.ts): LEAPS calls and puts held for months, the long-dated wheel (puts sold months out, then calls on assigned shares), calls sold against LEAPS calls. */
   leaps?: LeapLevers;
+  /**
+   * A portfolio of sub-accounts (round 9, skynet/portfolio.ts): each sleeve is a ruleset run on its own share of the
+   * account, put back to its weight on a schedule. When set, the ruleset's own rules/ai/levers are not traded.
+   */
+  portfolio?: PortfolioLevers;
 }
 
 /**
@@ -189,7 +195,8 @@ export function withOverrides(rs: Ruleset, sets: string[], name?: string): Rules
   const out = structuredClone(rs) as unknown as Record<string, unknown>;
   out.levers ??= {};
   for (const kv of sets) {
-    const [path, raw] = kv.split("=");
+    const eq = kv.indexOf("=");
+    const [path, raw] = eq < 0 ? [kv, undefined] : [kv.slice(0, eq), kv.slice(eq + 1)];
     if (!path || raw === undefined) throw new Error(`bad --set "${kv}" (want a.b=value)`);
     const keys = path.split(".");
     let o = out;
@@ -212,7 +219,7 @@ export function withOverrides(rs: Ruleset, sets: string[], name?: string): Rules
 }
 
 /** Every name ever given to a Skynet ruleset. Never reuse one. */
-export const USED_NAMES = ["Kindred", "Nasus", "Azir", "Veigar", "Talon", "Zed", "Braum", "Ornn", "Jhin", "Xayah", "Zilean", "Lux", "Taric"];
+export const USED_NAMES = ["Kindred", "Nasus", "Azir", "Veigar", "Talon", "Zed", "Braum", "Ornn", "Jhin", "Xayah", "Zilean", "Lux", "Taric", "Ashe", "Varus"];
 
 /** The first Skynet ruleset: the live RULES and AI as of RULES_VERSION 2026.11.16.1, unchanged. */
 export const KINDRED: Ruleset = {
@@ -525,7 +532,53 @@ export const TARIC: Ruleset = {
   levers: { ...AZIR.levers, leaps: { ...LUX.levers!.leaps!, mode: "add" } },
 };
 
-export const RULESETS: Record<string, Ruleset> = { kindred: KINDRED, "kindred-roc1": KINDRED_ROC1, nasus: NASUS, azir: AZIR, veigar: VEIGAR, talon: TALON, zed: ZED, braum: BRAUM, ornn: ORNN, jhin: JHIN, xayah: XAYAH, zilean: ZILEAN, lux: LUX, taric: TARIC };
+/**
+ * Ashe: Jhin's weekly calls, skipping event weeks (Claude's ninth round, the toolkit round, 2026-11-28). A name is left
+ * out when its front-week at-the-money IV is more than 1.05x the next expiry's (`term`, from Friday's chain): that's
+ * almost always an earnings week, when calls are priced for the jump and lose on average (the tools study: the call's
+ * return per $ falls steadily as term rises; puts sold in the same weeks earn, so the wheel keeps selling through them).
+ * Everything else is Jhin: 5 stocks by steady up weeks + 12-month momentum, 0.3-delta calls expiring Friday, 3% of the
+ * account a week, held to Friday. Pooled over 11 universes, 2018–2025: 49.2%/yr vs Jhin's 37.7%, max drawdown −22% vs
+ * −24%, worst year +21% vs +13%, better on 11 of 11 lists and in train (49.3 vs 37.2) and validate (49.9 vs 39.9).
+ * Every cut from 1.02 to 1.15 beats Jhin (1.00 is too strict); dropping a random 27% of names instead makes 29.0%, and
+ * buying only the event weeks makes 1.8%. Fills at half the spread: 46.2%.
+ */
+export const ASHE: Ruleset = {
+  ...JHIN,
+  name: "Ashe",
+  parent: "Jhin",
+  created: "2026-11-28",
+  note: "Jhin's weekly 0.3-delta calls on 5 steady-momentum stocks, skipping event (earnings) weeks: front-week IV ÷ next week's IV above 1.05.",
+  levers: { ...JHIN.levers, longs: { ...JHIN.levers!.longs!, calls: { ...JHIN.levers!.longs!.calls!, filters: { term: [null, 1.05] } } } },
+};
+
+/**
+ * Varus: the toolkit champion (Claude's ninth round, 2026-11-28). One account, two tools on the same steady-momentum
+ * picks: Braum's buy-and-hold book at 0.7x the account (10 stocks by steady up weeks + 12-month momentum, only names
+ * that had weekly options that week, reviewed quarterly) and Ashe's weekly calls on top at 2.5% of the account a week
+ * (0.3-delta, expiring Friday, 5 names, skipping event weeks). The calls are paid from the cash the book leaves.
+ * Why two tools: the calls carry the explosive years (2018–25) and lost money in the calm 2017 holdout (Ashe −5% vs SPY
+ * +12%); the shares carried 2017 (Braum +25%). The round's rule, written before the grid ran: the best 2018–25 return
+ * with a max drawdown no worse than −32%, at least +10% in 2017, and no worse than Ashe alone with every tool's top
+ * names removed. Of the grid (book 0.5–0.8x × calls 2.5–3%), only this point passed: pooled over 11 lists, 59.8%/yr,
+ * max drawdown −31.9%, worst year +17%; 46.8% with the 16 star names removed (Ashe 41.6%); 2017 +10.2%. The grid is a
+ * smooth dial (0.6x 57.6%, 0.8x 62.3%): more calls = more return and a worse calm year. No timing: the round found no
+ * rule that switches tools by market conditions and beats a random switch.
+ */
+export const VARUS: Ruleset = {
+  ...AZIR,
+  name: "Varus",
+  parent: "Ashe",
+  created: "2026-11-28",
+  note: "Braum's steady-momentum share book at 0.7x + Ashe's weekly calls (skip earnings weeks) at 2.5% a week on top. No wheel.",
+  levers: {
+    ...AZIR.levers,
+    hold: { ...BRAUM.levers!.hold!, exposure: 0.7, weekliesNow: true },
+    longs: { ...ASHE.levers!.longs!, mode: "add", calls: { ...ASHE.levers!.longs!.calls!, budget: 0.025 } },
+  },
+};
+
+export const RULESETS: Record<string, Ruleset> = { kindred: KINDRED, "kindred-roc1": KINDRED_ROC1, nasus: NASUS, azir: AZIR, veigar: VEIGAR, talon: TALON, zed: ZED, braum: BRAUM, ornn: ORNN, jhin: JHIN, xayah: XAYAH, zilean: ZILEAN, lux: LUX, taric: TARIC, ashe: ASHE, varus: VARUS };
 
 export function getRuleset(name: string): Ruleset {
   const r = RULESETS[name.toLowerCase()];

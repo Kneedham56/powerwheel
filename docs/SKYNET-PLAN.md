@@ -47,6 +47,8 @@ The state of each phase is kept in the journal (below), not here. This file only
    - long calls/puts: Jhin (built, `levers.longs`; calls only, since long puts lost in every form tried)
    - the wheel + long options: Xayah (built)
    - longer-dated puts (21–45 DTE): Zilean (built, `levers.dte`)
+   - LEAPS calls: Lux, Taric (built, `levers.leaps`)
+   - the toolkit (round 9): the champions as tools on the same picks. Ashe (Jhin skipping event weeks) and Varus (Braum's book 0.7x + Ashe's calls), plus `levers.portfolio` (sub-accounts)
 
    The data already includes calls. The ledger and the journal carry over, so earlier findings feed these.
 
@@ -196,6 +198,10 @@ Each is worth a small data task before the levers that need it.
 
 A thousand runs means the best one is partly luck. To keep the search honest:
 - **Search on train** (2018–2023). **Confirm on validate** (2024–2025). **2026 is the final exam**: it runs only when Kyle says.
+- **Validate has been seen.** Every table since round 1 showed 2024–25, so it is training data now. The unseen data left: 2017 (used once, in round 9, as a dress rehearsal) and 2026.
+- **Write predictions before a holdout run** (the round-9 pre-registration files in `data/skynet/toolkit/`): what is tested, the expected result, and what counts as a pass. A miss is reported, not explained away.
+- **Knock out the stars.** Rerun a finalist with every tool's top 3 profit names removed (`data/skynet/toolkit/univ-ko/`). Round 9: Lux and the wheels fell to SPY or below; Ashe held.
+- **Expect about a third.** The round-9 audit (`data/skynet/toolkit/audit/AUDIT.md`) found that our way of choosing a champion keeps only about a fifth of the winner's lead in years it didn't see, and that most of the wheels' return is market exposure. Plan on roughly a third of a backtested edge over QQQ.
 - **Year by year beats the total.** A change has to help most years, not just one big year. Watch 2018 Q4, 2020, 2022 and April 2025.
 - **Ranking changes need many universes.** A change to the Sunday report reshuffles which speculative names get assigned, and one name can decide a year. Judge it on the full universe plus random 80% slices of it (10 or more), and against a placebo (a bonus on a feature with no signal, like RSI). Nasus's own 2023 loses to every reshuffle, placebos included.
 - **Plateaus over spikes.** A setting counts only if its neighbours do well too (roc 1% wins, and 0.8% and 1.2% are close).

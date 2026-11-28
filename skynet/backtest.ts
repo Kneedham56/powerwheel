@@ -46,6 +46,7 @@ import { holdFeatures, isHoldLot, type HoldFeatures, type HoldInput } from "./ho
 import type { SwingInput, SwingState } from "./swing";
 import { longFeatures, type LongMidInput, type LongMondayInput, type LongState } from "./longs";
 import { leapsHeld, leapsWanted, leapWindow, type LeapState, type LeapsFridayInput, type LeapsMondayInput } from "./leaps";
+import { combinePortfolio } from "./portfolio";
 import { summarize, type Holding, type RunFile, type RunWeek, type RunOptions, type Totals, type YearRow } from "./results";
 import { loadSectors } from "./sectors";
 
@@ -604,8 +605,43 @@ export async function backtestCmd() {
   const { feed, o } = await setup("2018-01-01", "2025-12-31");
   console.log(`Backtest ${rs.name} (from rules ${rs.basedOn}), ${o.from} to ${o.to}, ${usd(o.capital)}, margin to ${o.maxLeverage}x, fees $${o.fees}/contract, interest ${o.interest ? `T-bill, margin +${(o.marginSpread * 100).toFixed(1)}%` : "off"}`);
   const t0 = Date.now();
-  const out = await simulate(feed, skynetImpl(rs, { fees: o.fees, maxLeverage: o.maxLeverage }), rs, o);
+  const [out] = await runRulesets(feed, [rs], o);
   writeRun(feed, rs, o, out, t0);
+}
+
+/**
+ * Simulate rulesets through the same weeks. A portfolio ruleset (levers.portfolio) runs each of its sleeves as its
+ * own ruleset in the same pass, then combines them into sub-accounts (skynet/portfolio.ts).
+ */
+async function runRulesets(feed: Feed, rss: Ruleset[], o: SimOptions): Promise<RunOutput[]> {
+  const eo = { fees: o.fees, maxLeverage: o.maxLeverage };
+  const flat: Ruleset[] = [];
+  const map: number[][] = [];
+  for (const rs of rss) {
+    const P = rs.levers?.portfolio;
+    if (!P) {
+      map.push([flat.length]);
+      flat.push(rs);
+      continue;
+    }
+    map.push(P.sleeves.map((s) => flat.push(withOverrides(getRuleset(s.ruleset), s.set ?? [], `${rs.name} [${s.label ?? s.ruleset}]`)) - 1));
+  }
+  const outs = await simulateMany(feed, flat.map((rs) => ({ impl: skynetImpl(rs, eo), rs })), o);
+  return rss.map((rs, i) => {
+    if (!rs.levers?.portfolio) return outs[map[i][0]];
+    const sl = map[i].map((j) => outs[j]);
+    const rate = (d: string) => (o.interest ? (feed.asOf(feed.tbill, d) ?? 0) : 0);
+    const c = combinePortfolio(rs, sl, o.capital, rate, o.interest ? o.marginSpread : 0);
+    return {
+      weeks: c.weeks,
+      trades: c.trades,
+      candidates: new Map(),
+      state: { ...sl[0].state, lots: sl.flatMap((x) => x.state.lots), options: sl.flatMap((x) => x.state.options) },
+      notes: [...c.notes, ...new Set(sl.flatMap((x) => x.notes))],
+      interest: c.interest,
+      spyStart: sl[0].spyStart,
+    };
+  });
 }
 
 /**
@@ -622,8 +658,7 @@ export async function sweepCmd() {
   const { feed, o } = await setup("2018-01-01", "2025-12-31");
   console.log(`Sweep of ${rss.length} rulesets, ${o.from} to ${o.to}:\n${rss.map((r) => `  ${r.name}`).join("\n")}`);
   const t0 = Date.now();
-  const eo = { fees: o.fees, maxLeverage: o.maxLeverage };
-  const outs = await simulateMany(feed, rss.map((rs) => ({ impl: skynetImpl(rs, eo), rs })), o);
+  const outs = await runRulesets(feed, rss, o);
   for (const [i, rs] of rss.entries()) writeRun(feed, rs, o, outs[i], t0, true);
   console.log(`Sweep done: ${rss.length} runs in ${Math.round((Date.now() - t0) / 1000)}s`);
 }
