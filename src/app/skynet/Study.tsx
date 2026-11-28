@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { listSummaries, type RunEntry } from "@/lib/skynet-runs";
 import { pooled, pooledSections, resolveRun, rulesCompared, type PooledRow, type PooledSection, type StudyFile } from "@/lib/skynet-study";
+import { Report } from "./Report";
 
 const spct = (n: number | null | undefined, d = 1) => (n === null || n === undefined || !Number.isFinite(n) ? "—" : `${n >= 0 ? "+" : ""}${(n * 100).toFixed(d)}%`);
 const tone = (n: number | null | undefined) => (!n ? "" : n > 0 ? "text-gain" : "text-loss");
@@ -38,7 +39,7 @@ export function Study({ study, runs }: { study: StudyFile; runs: RunEntry[] }) {
   const sums = listSummaries(runs);
   const sumOf = (id: string) => sums.find((s) => s.id === id);
   const cmp = study.compare?.length ? rulesCompared(study.compare) : null;
-  return (
+  const detail = (
     <>
       {study.intro && (
         <section className="card text-sm">
@@ -141,6 +142,18 @@ export function Study({ study, runs }: { study: StudyFile; runs: RunEntry[] }) {
       {pooledSections(study).map((P) => (
         <Pooled key={P.title} P={P} sums={sums} />
       ))}
+    </>
+  );
+  if (!study.report) return detail;
+  return (
+    <>
+      <Report report={study.report} />
+      <details className="card">
+        <summary className="cursor-pointer font-medium">
+          Every table behind the report <span className="text-xs font-normal text-muted">(the rulesets side by side, the hand-picked runs and every pooled sweep, rounds 1–9)</span>
+        </summary>
+        <div className="mt-3 flex flex-col gap-4">{detail}</div>
+      </details>
     </>
   );
 }

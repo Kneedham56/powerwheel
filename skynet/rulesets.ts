@@ -219,7 +219,23 @@ export function withOverrides(rs: Ruleset, sets: string[], name?: string): Rules
 }
 
 /** Every name ever given to a Skynet ruleset. Never reuse one. */
-export const USED_NAMES = ["Kindred", "Nasus", "Azir", "Veigar", "Talon", "Zed", "Braum", "Ornn", "Jhin", "Xayah", "Zilean", "Lux", "Taric", "Ashe", "Varus"];
+/** Every fund (index, sector, country, commodity, bond, volatility, crypto, leveraged/inverse) in the 1,315-name universe, hand-listed (round 10). */
+export const ETFS: string[] = [
+  "AGQ", "AMDL", "AMJ", "AMLP", "ARKF", "ARKG", "ARKK", "ASHR", "BITI", "BITO", "BITX", "BKLN", "BNO", "BOIL",
+  "BRZU", "BTF", "CHAU", "CONL", "COPX", "CPER", "DIA", "DPST", "DUST", "DXJ", "EEM", "EFA", "EMB", "EPI", "ERX",
+  "ETHA", "ETHE", "ETHU", "EWC", "EWG", "EWH", "EWI", "EWJ", "EWU", "EWW", "EWY", "EWZ", "FAS", "FAZ", "FBTC", "FEZ",
+  "FXE", "FXI", "FXY", "GBTC", "GDX", "GDXJ", "GLD", "GREK", "HACK", "HEDJ", "HYG", "IAU", "IBB", "IBIT", "ICLN",
+  "IEF", "IGV", "INDA", "ITA", "ITB", "IVV", "IWF", "IWM", "IWN", "IWO", "IYR", "IYT", "JDST", "JETS", "JNK", "JNUG",
+  "KOLD", "KORU", "KRE", "KWEB", "LABD", "LABU", "LQD", "MAGS", "METU", "MDY", "MJ", "MSOS", "MSTU", "MSTX", "MSTY",
+  "MSTZ", "MTUM", "MUU", "NAIL", "NUGT", "NVDL", "NVDX", "OIH", "QQQ", "RSP", "RSX", "SARK", "SCHD", "SCO", "SDOW",
+  "SDS", "SHY", "SIL", "SILJ", "SLV", "SMH", "SOXL", "SOXS", "SOXX", "SPXL", "SPXS", "SPXU", "SPY", "SQQQ", "SSO",
+  "SVIX", "SVXY", "TAN", "TBT", "TECS", "TIP", "TLT", "TMF", "TMV", "TNA", "TQQQ", "TSLL", "TSLQ", "TSLZ", "TZA",
+  "UCO", "ULTY", "UNG", "UPRO", "URA", "URNM", "USO", "UUP", "UVIX", "UVXY", "VIXM", "VIXY", "VNQ", "VOO", "VTI",
+  "VWO", "VXUS", "VXX", "VXXB", "VXZ", "WEAT", "XBI", "XHB", "XLB", "XLC", "XLE", "XLF", "XLI", "XLK", "XLP", "XLRE",
+  "XLU", "XLV", "XLY", "XME", "XOP", "XRT", "YANG", "YINN", "ZSL"
+];
+
+export const USED_NAMES = ["Kindred", "Nasus", "Azir", "Veigar", "Talon", "Zed", "Braum", "Ornn", "Jhin", "Xayah", "Zilean", "Lux", "Taric", "Ashe", "Varus", "Shen"];
 
 /** The first Skynet ruleset: the live RULES and AI as of RULES_VERSION 2026.11.16.1, unchanged. */
 export const KINDRED: Ruleset = {
@@ -578,7 +594,30 @@ export const VARUS: Ruleset = {
   },
 };
 
-export const RULESETS: Record<string, Ruleset> = { kindred: KINDRED, "kindred-roc1": KINDRED_ROC1, nasus: NASUS, azir: AZIR, veigar: VEIGAR, talon: TALON, zed: ZED, braum: BRAUM, ornn: ORNN, jhin: JHIN, xayah: XAYAH, zilean: ZILEAN, lux: LUX, taric: TARIC, ashe: ASHE, varus: VARUS };
+/**
+ * Shen: Skynet's live proposal for 2027 (round 10, 2026-11-28). Varus's two tools at the size the risk study
+ * recommends: Braum's 10-stock book at 0.6x (weeklies-at-the-time names, no ETFs, quarterly review) and Ashe's weekly
+ * calls at 1% of the account a week (0.3 delta, expiring Friday, 5 names, skipping earnings weeks and ETFs). The rest
+ * sits in T-bills. Pooled over 11 lists, 2018–25: 32%/yr, max drawdown −24%, worst year +5%; 24% with the 16 star
+ * names removed; +11% in the 2017 holdout; +6% in 2022. Sized for an honest blend of futures (a third of the edge, calm
+ * years, bears, a momentum crash), not for the backtest: median year about +12% there. The share book could be QQQ at
+ * 0.7x in a taxable account (26%/yr, −20%, worst year −12%), about equal after the haircut and better after tax.
+ * Execution: buy Monday 3:30–3:55 pm ET (never later), sell in-the-money calls Friday afternoon.
+ */
+export const SHEN: Ruleset = {
+  ...AZIR,
+  name: "Shen",
+  parent: "Varus",
+  created: "2026-11-28",
+  note: "Braum's steady-momentum book at 0.6x + Ashe's weekly calls at 1% a week, no ETFs. The 2027 live proposal.",
+  levers: {
+    ...AZIR.levers,
+    hold: { ...BRAUM.levers!.hold!, exposure: 0.6, weekliesNow: true, exclude: ETFS },
+    longs: { ...ASHE.levers!.longs!, mode: "add", calls: { ...ASHE.levers!.longs!.calls!, budget: 0.01, exclude: ETFS } },
+  },
+};
+
+export const RULESETS: Record<string, Ruleset> = { kindred: KINDRED, "kindred-roc1": KINDRED_ROC1, nasus: NASUS, azir: AZIR, veigar: VEIGAR, talon: TALON, zed: ZED, braum: BRAUM, ornn: ORNN, jhin: JHIN, xayah: XAYAH, zilean: ZILEAN, lux: LUX, taric: TARIC, ashe: ASHE, varus: VARUS, shen: SHEN };
 
 export function getRuleset(name: string): Ruleset {
   const r = RULESETS[name.toLowerCase()];
