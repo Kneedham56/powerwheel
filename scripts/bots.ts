@@ -4,7 +4,7 @@
  * order. Each bot is a row in `races` with its ruleset pinned (`playbook`, `ruleset`); the decisions come from
  * skynet/engine.ts, the same code the backtests run.
  *
- *   npm run bots -- init --start 2026-11-30 [--capital 1000000] [--opponent Individual] [--opp-baseline <value> | --opp-from-race ai-vs-kyle]
+ *   npm run bots -- init --start 2026-11-30 [--capital <usd> | --capital-matches-opponent] [--opponent Individual] [--opp-baseline <value> | --opp-from-race ai-vs-kyle]
  *   npm run bots -- status
  *   npm run bots -- symbols                             # Sunday: batches of 10 symbols for 14 months of daily bars
  *   npm run bots -- rank <sunday.json> [--dry-run]      # Sunday: features + ranking, saved to skynet_weeks
@@ -41,7 +41,8 @@ function pinned(key: string): Ruleset {
   const rs = getRuleset(key);
   const L = rs.levers ?? {};
   if (L.hold) L.hold = { ...L.hold, weekliesNow: true, exclude: ETFS };
-  if (L.longs?.calls) L.longs = { ...L.longs, calls: { ...L.longs.calls, exclude: ETFS } };
+  // at a real account size, round calls to the nearest contract (rounding down would skip most names)
+  if (L.longs?.calls) L.longs = { ...L.longs, calls: { ...L.longs.calls, exclude: ETFS, round: "nearest" } };
   return { ...rs, levers: L };
 }
 
@@ -389,7 +390,7 @@ async function cmdFriday(path: string, dryRun: boolean) {
 // ---------------------------------------------------------------------------
 
 async function cmdInit(args: Record<string, string>) {
-  const capital = Number(args.capital ?? 1000000);
+  let capital = Number(args.capital ?? 140000);
   const start = args.start;
   if (!start) throw new Error("init needs --start <Monday>");
   let oppId: string | null = null;
@@ -408,6 +409,12 @@ async function cmdInit(args: Record<string, string>) {
     oppId ??= r.opponent_account_id;
     console.log(`opponent baseline: the last Friday value from ${args["opp-from-race"]}`);
   }
+  // --capital-matches-opponent: the bots start with the opponent's own account value, so the race is like for like
+  if (process.argv.includes("--capital-matches-opponent")) {
+    if (!baseline) throw new Error("--capital-matches-opponent needs the opponent's value (--opp-baseline or --opp-from-race)");
+    capital = Math.round(baseline);
+    console.log("capital: the opponent's account value");
+  }
   for (const bot of BOTS) {
     const slug = `skynet-${bot.key}`;
     const { data: have } = await db.from("races").select("id").eq("slug", slug).maybeSingle();
@@ -420,7 +427,7 @@ async function cmdInit(args: Record<string, string>) {
     if (error) throw new Error(error.message);
     const { error: e } = await db.from("race_state").insert({ race_id: race.id, state: newState(capital, start, baseline) });
     if (e) throw new Error(e.message);
-    console.log(`created ${slug} (${rs.name}) starting ${start} with $${capital.toLocaleString("en-US")}`);
+    console.log(`created ${slug} (${rs.name}) starting ${start}`);
   }
 }
 

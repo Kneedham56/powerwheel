@@ -44,6 +44,12 @@ export interface LongSide {
   exclude?: string[];
   /** at most this share of the contract's open interest in one position (a liquidity limit for a big account; default none) */
   maxOiShare?: number;
+  /**
+   * Whole contracts per name: "down" (default, the backtests) or "nearest" (round half up, so a small account still
+   * buys a call costing up to 1.5x its share of the budget; never more than the cash on hand). Live bots at a real
+   * account size use "nearest" (the execution study: rounding down at $50k loses most of the edge).
+   */
+  round?: "down" | "nearest";
 }
 
 export interface LongLevers {
@@ -229,7 +235,10 @@ export function longsBuy(rs: Ruleset, fees: number, s0: RaceState, L: Ledger, da
       if (!q) continue;
       const px = r2(midOf(q)! + rs.ai.fillSpreadShare * spreadOf(q));
       if (px < (S.minPrice ?? 0.05)) continue;
-      const contracts = Math.min(Math.floor(each / (px * 100 + fees)), S.maxOiShare !== undefined ? Math.floor(S.maxOiShare * (q.openInterest ?? 0)) : Infinity);
+      const unit = px * 100 + fees;
+      const want = S.round === "nearest" ? Math.round(each / unit) : Math.floor(each / unit);
+      const cashCap = S.round === "nearest" ? Math.floor(Math.max(0, s.cash) / unit) : Infinity; // the backtests' default is unchanged
+      const contracts = Math.min(want, cashCap, S.maxOiShare !== undefined ? Math.floor(S.maxOiShare * (q.openInterest ?? 0)) : Infinity);
       if (contracts < 1) continue;
       const cash = -(px * 100 + fees) * contracts;
       s.cash += cash;
