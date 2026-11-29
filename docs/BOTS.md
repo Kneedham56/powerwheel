@@ -7,7 +7,7 @@ snapshot it started with, so a later edit to rulesets.ts never changes a running
 
 The bots: **Shen** (the 2027 proposal: Skynet's picks 0.6x + weekly calls 1%), **Varus** (0.7x + 2.5%), **Braum** (the
 picks as shares only), **Ashe** (the calls only, 3%) and **Seraphine** (Shen + puts sold on the margin in earnings
-weeks, Kyle's own plan; from Dec 7, 2026). Every bot skips ETFs. Each starts with Kyle's own account
+weeks, Kyle's own plan; from Nov 30, 2026: her first week has no puts, since that Sunday ran without the calendar). Every bot skips ETFs. Each starts with Kyle's own account
 value (so the race is like for like, and a bot is ready to take over that account), and rounds calls to the nearest
 whole contract (rounding down, as the backtests do, would skip most calls at this size). Running Braum and Ashe beside Shen
 shows which half is working live.
@@ -103,7 +103,7 @@ The backtests buy at Monday's close; a later fill keeps much less of the edge, s
 
 - `npm run bots -- init --start <Monday> --opp-from-race ai-vs-kyle --capital-matches-opponent` creates the
   bots (skips ones that exist). A new bot: add it to `BOTS` in `scripts/bots.ts` and run init again with its own
-  `--start` (Seraphine: `--start 2026-12-07`).
+  `--start`. Note: every active bot trades from the next Monday run, whatever `--start` says (the runs don't read it), so start a new bot on the coming Monday.
 - **Later (more runs a week):** the engine's Monday, Wednesday and Friday steps are pure functions over the state, so
   an extra check (a daily stop, an intraday take profit) can be a new command beside `wednesday` that calls the same
   engine step with fresh quotes. The state's version check refuses two runs at once.
