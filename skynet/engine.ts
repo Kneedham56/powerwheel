@@ -72,7 +72,7 @@ export const CORE = "core";
 const isBook = (l: Lot) => l.theme === CORE || l.theme === HOLD;
 
 /** The wheel off: swing, buy and hold or long options alone. */
-const noOptions = (rs: Ruleset) => swingOf(rs)?.mode === "only" || holdOf(rs)?.mode === "only" || longsOf(rs)?.mode === "only" || leapsOf(rs)?.mode === "only";
+export const noOptions = (rs: Ruleset) => swingOf(rs)?.mode === "only" || holdOf(rs)?.mode === "only" || longsOf(rs)?.mode === "only" || leapsOf(rs)?.mode === "only";
 
 /** Share of the exposure target new puts may use: 1, or `riskOffScale` when a regime lever says risk-off. */
 export function regimeScale(rs: Ruleset, g?: Regime): number {
