@@ -247,7 +247,8 @@ async function cmdPlan(date: string) {
     next_expiry: addDays(friday, 7),
     spots: { symbols: spots, why: "live prices: the share books buy and mark at these; get_equity_quotes, save {SYM: last_trade_price}" },
     calls: callNames.map((t) => ({ symbol: t.symbol, close: t.price, this_week: { expiry: friday, min_strike: +(t.price * 0.99).toFixed(2), max_strike: +(t.price * 1.15).toFixed(2), note: "every strike in the window, or up to 10 nearest 0.3 delta" }, next_week_atm: { expiry: addDays(friday, 7), strike_near: t.price } })),
-    note: "If a name has no contracts expiring this Friday, use this week's last expiry (a holiday Thursday). Next week's at-the-money call gives the event-week test (this week's IV / next week's).",
+    earnings: "get_earnings_calendar (days 7): names reporting before the calls expire are skipped. Save the answer and list it in monday.json's earnings.",
+    note: "If a name has no contracts expiring this Friday, use this week's last expiry (a holiday Thursday). Next week's at-the-money call is a fallback event-week test when no calendar is given.",
   }, null, 2));
 }
 
@@ -266,7 +267,7 @@ function termRatio(rows: OptionQuote[], spot: number, expiry: string) {
 }
 
 async function cmdMonday(path: string, dryRun: boolean) {
-  const m = JSON.parse(readFileSync(path, "utf8")) as { date?: string; calls?: string[]; spots?: string };
+  const m = JSON.parse(readFileSync(path, "utf8")) as { date?: string; calls?: string[]; spots?: string; earnings?: string[] };
   const date = m.date ?? todayPt();
   const { week_of, data } = await weekFor(date);
   const spots = json<Record<string, number>>(path, m.spots) ?? {};
@@ -279,11 +280,27 @@ async function cmdMonday(path: string, dryRun: boolean) {
   const mo = Number(date.slice(5, 7));
   // the regime reads closes through Friday (the last close before Monday's run), as in the backtests
   const g: Regime = { spy: data.spy, vix: data.vix, px: spots.SPY ? { SPY: spots.SPY } : {} };
-  // live features: the saved Sunday features + this week's event-week test for the quoted names
+  // The event-week test. The backtests skip a name when this week's ATM IV is over 1.05x next week's (term), a stand-in
+  // for "it reports earnings this week". Live, Robinhood's IVs on a Monday don't sit on the same scale as the
+  // backtests' vendor IVs on a Friday, so when the earnings calendar is given the bots use it directly: a name that
+  // reports between Monday and the call's expiry is skipped (a Monday-morning report has already happened: kept).
+  // term is set to 2 (skip) or 1 (keep); the IV ratio is printed beside it.
+  const earn = new Map<string, { date: string; timing: string | null }>();
+  for (const f of files(path, m.earnings)) {
+    const a = readAnswer(f) as Any;
+    for (const r of (a?.data?.results ?? []) as Any[]) if (r.symbol && r.report?.date) earn.set(String(r.symbol), { date: String(r.report.date), timing: r.report.timing ?? null });
+  }
+  const useCalendar = files(path, m.earnings).length > 0;
   const feats: Record<string, Record<string, number | null>> = {};
   for (const sym of Object.keys(calls)) {
     if (!data.long[sym] || spots[sym] === undefined) continue;
-    feats[sym] = { ...data.long[sym], term: termRatio(calls[sym], spots[sym], expiryOf(sym) ?? weekExpiry) };
+    const exp = expiryOf(sym) ?? weekExpiry;
+    const ratio = termRatio(calls[sym], spots[sym], exp);
+    const e = earn.get(sym);
+    const event = !!e && e.date <= exp && (e.date > date || (e.date === date && e.timing !== "am"));
+    const term = useCalendar ? (event ? 2 : 1) : ratio;
+    feats[sym] = { ...data.long[sym], term };
+    console.log(`  ${sym}: ${useCalendar ? (event ? `earnings ${e!.date}${e!.timing ? ` ${e!.timing}` : ""}: skip` : "no earnings this week") : "no calendar given"}; IV ratio ${ratio?.toFixed(2) ?? "?"}`);
   }
   for (const b of await bots()) {
     const rs = b.ruleset;

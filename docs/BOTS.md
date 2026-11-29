@@ -48,9 +48,11 @@ The backtests buy at Monday's close; a later fill keeps much less of the edge, s
    { "NVDA": [{ "strike": 190, "expiry": "2026-12-04", "bid": 1.10, "ask": 1.14, "mark": 1.12, "delta": 0.31, "iv": 0.42, "open_interest": 5120 }] }
    ```
 
-5. Write `monday.json`: `{"date": "YYYY-MM-DD", "calls": ["calls.json"], "spots": "spots.json"}`.
-6. `npm run bots -- monday monday.json --dry-run`, then without `--dry-run`.
-7. Report (it goes to a phone): each bot's buys (shares: symbol and count; calls: symbol, strike, contracts, price),
+5. `get_earnings_calendar` with `days: 7` (no filter; if it comes back capped, ask by the `calls` symbols). Save it
+   as `earnings.json`. Names that report before their calls expire are skipped (the backtests' event-week test).
+6. Write `monday.json`: `{"date": "YYYY-MM-DD", "calls": ["calls.json"], "spots": "spots.json", "earnings": ["earnings.json"]}`.
+7. `npm run bots -- monday monday.json --dry-run`, then without `--dry-run`.
+8. Report (it goes to a phone): each bot's buys (shares: symbol and count; calls: symbol, strike, contracts, price),
    and any skips with the reason, in a few words.
 
 ## Friday, 1:30pm Pacific (after the 1:00pm close)
@@ -75,4 +77,5 @@ The backtests buy at Monday's close; a later fill keeps much less of the edge, s
 - Retire a bot: set `races.retired_on`; its history stays on `/race`.
 - Known differences from the backtests: the live universe is the 2025 list of $100M+/day stocks (refresh it yearly
   with `data/skynet/live/universe.mjs`; the scanner can't list them: it caps answers at 200 rows and ignores filters); weekly options are assumed for every name in it (a name with no contracts this
-  Friday is skipped); the earnings-week test uses Monday's quotes, not Friday's.
+  Friday is skipped); the event-week test uses the earnings calendar (the backtests used the ratio of this week's IV to next week's on
+  Friday, which isn't on the same scale in Robinhood's Monday quotes; the ratio is still printed).
