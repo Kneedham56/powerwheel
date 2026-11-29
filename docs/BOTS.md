@@ -71,7 +71,7 @@ The backtests buy at Monday's close; a later fill keeps much less of the edge, s
 
 ## Setup and changes
 
-- `npm run bots -- init --start <Monday> --capital 100000 --opp-from-race ai-vs-kyle` creates the
+- `npm run bots -- init --start <Monday> --capital 1000000 --opp-from-race ai-vs-kyle` creates the
   bots (skips ones that exist). A new bot: add it to `BOTS` in `scripts/bots.ts` and run init again.
 - `npm run bots -- status` shows every bot's week, return, cash, lots and open calls.
 - Retire a bot: set `races.retired_on`; its history stays on `/race`.

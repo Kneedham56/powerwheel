@@ -4,7 +4,7 @@
  * order. Each bot is a row in `races` with its ruleset pinned (`playbook`, `ruleset`); the decisions come from
  * skynet/engine.ts, the same code the backtests run.
  *
- *   npm run bots -- init --start 2026-11-30 [--capital 100000] [--opponent Individual] [--opp-baseline <value> | --opp-from-race ai-vs-kyle]
+ *   npm run bots -- init --start 2026-11-30 [--capital 1000000] [--opponent Individual] [--opp-baseline <value> | --opp-from-race ai-vs-kyle]
  *   npm run bots -- status
  *   npm run bots -- symbols                             # Sunday: batches of 10 symbols for 14 months of daily bars
  *   npm run bots -- rank <sunday.json> [--dry-run]      # Sunday: features + ranking, saved to skynet_weeks
@@ -228,7 +228,7 @@ async function cmdRank(path: string, dryRun: boolean) {
 // ---------------------------------------------------------------------------
 
 /** The names a bot could buy calls on this week, in ranking order: the top of the ranking for the call books. */
-const CALL_DEPTH = 12;
+const CALL_DEPTH = 15;
 
 async function cmdPlan(date: string) {
   const { week_of, data } = await weekFor(date);
@@ -389,7 +389,7 @@ async function cmdFriday(path: string, dryRun: boolean) {
 // ---------------------------------------------------------------------------
 
 async function cmdInit(args: Record<string, string>) {
-  const capital = Number(args.capital ?? 100000);
+  const capital = Number(args.capital ?? 1000000);
   const start = args.start;
   if (!start) throw new Error("init needs --start <Monday>");
   let oppId: string | null = null;
