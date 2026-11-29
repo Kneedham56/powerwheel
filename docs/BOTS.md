@@ -6,7 +6,9 @@ run; `scripts/bots.ts` is the I/O. Each bot is a row in `races` (`playbook` = th
 snapshot it started with, so a later edit to rulesets.ts never changes a running bot). Results show on `/race`.
 
 The bots: **Shen** (the 2027 proposal: Skynet's picks 0.6x + weekly calls 1%), **Varus** (0.7x + 2.5%), **Braum** (the
-picks as shares only) and **Ashe** (the calls only, 3%). Every bot skips ETFs. Running Braum and Ashe beside Shen
+picks as shares only) and **Ashe** (the calls only, 3%). Every bot skips ETFs. Each starts with Kyle's own account
+value (so the race is like for like, and a bot is ready to take over that account), and rounds calls to the nearest
+whole contract (rounding down, as the backtests do, would skip most calls at this size). Running Braum and Ashe beside Shen
 shows which half is working live.
 
 ## Ground rules
@@ -71,7 +73,7 @@ The backtests buy at Monday's close; a later fill keeps much less of the edge, s
 
 ## Setup and changes
 
-- `npm run bots -- init --start <Monday> --capital 1000000 --opp-from-race ai-vs-kyle` creates the
+- `npm run bots -- init --start <Monday> --opp-from-race ai-vs-kyle --capital-matches-opponent` creates the
   bots (skips ones that exist). A new bot: add it to `BOTS` in `scripts/bots.ts` and run init again.
 - `npm run bots -- status` shows every bot's week, return, cash, lots and open calls.
 - Retire a bot: set `races.retired_on`; its history stays on `/race`.

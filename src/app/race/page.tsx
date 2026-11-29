@@ -146,7 +146,19 @@ function WeekReview({ r }: { r: Review }) {
   );
 }
 
-function OpenPositions({ state }: { state: RaceState }) {
+/** A Skynet bot's bought option (state.longs), open until Friday. */
+interface LongPos {
+  id: string;
+  symbol: string;
+  type: "call" | "put";
+  strike: number;
+  expiry: string;
+  contracts: number;
+  cost: number;
+}
+
+function OpenPositions({ state, bot }: { state: RaceState; bot: boolean }) {
+  const longs = (state as RaceState & { longs?: LongPos[] }).longs ?? [];
   return (
     <div className="space-y-2">
       <div className="text-sm font-medium">Open now</div>
@@ -178,6 +190,20 @@ function OpenPositions({ state }: { state: RaceState }) {
               <td>{o.type === "put" ? usd(o.strike * 100 * o.contracts) : "—"}</td>
             </tr>
           ))}
+          {longs.map((p) => (
+            <tr key={p.id}>
+              <td>
+                <OptionTypePill type={p.type} /> <span className="text-xs text-muted">bought</span>
+              </td>
+              <td className="font-medium">{p.symbol}</td>
+              <td>—</td>
+              <td>{p.contracts}</td>
+              <td>{px(p.strike)}</td>
+              <td>{dayLabel(p.expiry)}</td>
+              <td>{px(p.cost)}</td>
+              <td>{usd(p.cost * 100 * p.contracts)} paid</td>
+            </tr>
+          ))}
           {state.lots.map((l) => (
             <tr key={l.id}>
               <td>
@@ -195,7 +221,7 @@ function OpenPositions({ state }: { state: RaceState }) {
           <tr>
             <td>Cash</td>
             <td colSpan={6} className="!text-left text-muted">
-              below zero when assigned shares are bought on margin
+              {bot ? "what the share book and the calls haven't used" : "below zero when assigned shares are bought on margin"}
             </td>
             <td className={tone(state.cash)}>{usd(state.cash)}</td>
           </tr>
@@ -204,6 +230,24 @@ function OpenPositions({ state }: { state: RaceState }) {
     </div>
   );
 }
+
+/** A bot's closed positions (bought calls settled or sold, share lots sold): won when the result beat the cost. */
+function botResults(trades: Trade[]) {
+  const by = new Map<string, Trade[]>();
+  for (const t of trades) if (t.position_id && t.action !== "Skipped") by.set(t.position_id, [...(by.get(t.position_id) ?? []), t]);
+  let wins = 0;
+  let closed = 0;
+  for (const legs of by.values()) {
+    const acts = legs.map((l) => l.action as string);
+    if (!acts.some((a) => a === "Sold option" || a === "Option expired" || a === "Sold shares")) continue;
+    closed++;
+    if (legs.reduce((a, l) => a + (l.cash ?? 0), 0) > 0) wins++;
+  }
+  return { wins, closed };
+}
+
+/** What a bot paid for calls in a week (its weekly bet). */
+const callsPaid = (trades: Trade[]) => -trades.filter((t) => (t.action as string) === "Bought option").reduce((a, t) => a + (t.cash ?? 0), 0);
 
 /** Every race: the AI-vs-Kyle race and the Skynet bots, latest result each; click one to open it. */
 function Races({ list, current }: { list: RaceListItem[]; current: string }) {
@@ -258,16 +302,22 @@ export default async function RacePage({ searchParams }: PageProps<"/race">) {
     );
   }
   const { race, weeks, trades, state, reviews, lessons } = data;
+  const bot = !!race.playbook;
+  const who = bot ? "Bot" : "AI";
   const last = weeks.at(-1);
   const today = new Date().toISOString().slice(0, 10);
   const graded = gradeAi([...trades].reverse() as Trade[], race.starts_on, today, {});
-  const wins = graded.filter((g) => g.result === "win").length;
+  const br = botResults(trades as Trade[]);
+  const wins = bot ? br.wins : graded.filter((g) => g.result === "win").length;
+  const closedCount = bot ? br.closed : graded.length;
   const leader = last && last.week > 0 && last.opp_return !== null ? (last.ai_return > last.opp_return ? "The AI is ahead." : last.ai_return < last.opp_return ? "Kyle is ahead." : "They are tied.") : null;
 
   const byWeek = new Map<number, Trade[]>();
   for (const t of trades as Trade[]) byWeek.set(t.week, [...(byWeek.get(t.week) ?? []), t]);
   const openPremium = state?.current
-    ? (byWeek.get(state.current.week) ?? []).filter((t) => t.action === "Sold put" || t.action === "Sold call").reduce((a, t) => a + (t.cash ?? 0), 0)
+    ? bot
+      ? callsPaid(byWeek.get(state.current.week) ?? [])
+      : (byWeek.get(state.current.week) ?? []).filter((t) => t.action === "Sold put" || t.action === "Sold call").reduce((a, t) => a + (t.cash ?? 0), 0)
     : 0;
 
   return (
@@ -293,12 +343,16 @@ export default async function RacePage({ searchParams }: PageProps<"/race">) {
       <Races list={list} current={slug} />
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <Stat label="AI return" value={spct(last?.ai_return)} tone={tone(last?.ai_return)} sub={last?.ai_week_return !== null && last?.ai_week_return !== undefined ? `${spct(last.ai_week_return)} last week` : undefined} />
+        <Stat label={`${who} return`} value={spct(last?.ai_return)} tone={tone(last?.ai_return)} sub={last?.ai_week_return !== null && last?.ai_week_return !== undefined ? `${spct(last.ai_week_return)} last week` : undefined} />
         <Stat label="Kyle return" value={spct(last?.opp_return)} tone={tone(last?.opp_return)} sub={last?.opp_week_return !== null && last?.opp_week_return !== undefined ? `${spct(last.opp_week_return)} last week` : undefined} />
-        <Stat label="AI max drawdown" value={pctU(last?.ai_max_drawdown)} sub="from a Friday high" />
+        <Stat label={`${who} max drawdown`} value={pctU(last?.ai_max_drawdown)} sub="from a Friday high" />
         <Stat label="Kyle max drawdown" value={pctU(last?.opp_max_drawdown)} sub="from a Friday high" />
-        <Stat label="AI win rate" value={graded.length ? pctU(wins / graded.length, 0) : "—"} sub={`${wins}–${graded.length - wins}, scored like Kyle's`} />
-        <Stat label="AI paper account" value={usd(last?.ai_value)} sub={`started with ${usd(race.capital)}`} />
+        <Stat
+          label={`${who} win rate`}
+          value={closedCount ? pctU(wins / closedCount, 0) : "—"}
+          sub={bot ? `${wins}–${closedCount - wins} closed calls and share sales (most calls lose; a few big ones pay)` : `${wins}–${closedCount - wins}, scored like Kyle's`}
+        />
+        <Stat label={`${who} paper account`} value={usd(last?.ai_value)} sub={`started with ${usd(race.capital)}`} />
       </div>
 
       <Section id="chart" title="Cumulative return by week" note="Both start at zero. Kyle's line is the Individual account, adjusted for the deposits and withdrawals the Friday run knows about.">
@@ -316,12 +370,12 @@ export default async function RacePage({ searchParams }: PageProps<"/race">) {
           <div className={`ghead ${WEEK_COLS}`}>
             <span />
             <span className="text-left">Week</span>
-            <span>AI week</span>
-            <span>AI total</span>
+            <span>{who} week</span>
+            <span>{who} total</span>
             <span>Kyle week</span>
             <span>Kyle total</span>
-            <span>AI premium</span>
-            <span>AI exposure</span>
+            <span title={bot ? "premium paid for the week's calls" : "premium sold"}>{bot ? "Calls paid" : "AI premium"}</span>
+            <span title={bot ? "shares at market + calls, ÷ the account" : "shares + put strikes, ÷ the account"}>{who} exposure</span>
           </div>
           {state?.current && !weeks.some((w) => w.week === state.current!.week) && (
             <Expandable
@@ -339,8 +393,8 @@ export default async function RacePage({ searchParams }: PageProps<"/race">) {
               ]}
             >
               <div className="space-y-4">
-                <WeekTrades trades={byWeek.get(state.current.week) ?? []} />
-                <OpenPositions state={state} />
+                <WeekTrades trades={byWeek.get(state.current.week) ?? []} title={`${who} trades`} />
+                <OpenPositions state={state} bot={!!race.playbook} />
               </div>
             </Expandable>
           )}
@@ -359,14 +413,14 @@ export default async function RacePage({ searchParams }: PageProps<"/race">) {
                   <span key="b" className={tone(w.ai_return)}>{spct(w.ai_return)}</span>,
                   <span key="c" className={tone(w.opp_week_return)}>{w.week ? spct(w.opp_week_return) : "—"}</span>,
                   <span key="d" className={tone(w.opp_return)}>{spct(w.opp_return)}</span>,
-                  w.week ? usd(w.premium) : "—",
+                  w.week ? usd(bot ? callsPaid(wk) : w.premium) : "—",
                   w.leverage ? `${w.leverage.toFixed(2)}x` : "—",
                 ]}
               >
                 {has ? (
                   <div className="space-y-4">
                     {w.note && <p className="text-xs text-muted">{w.note}</p>}
-                    {r ? <WeekReview r={r} /> : <p className="text-xs text-muted">No written review for this week.</p>}
+                    {r ? <WeekReview r={r} /> : bot ? null : <p className="text-xs text-muted">No written review for this week.</p>}
                     {ls.length > 0 && (
                       <div>
                         <div className="mb-1 text-xs font-medium text-muted">Lessons (proposals until Kyle adopts them in RULES.md)</div>
@@ -379,7 +433,7 @@ export default async function RacePage({ searchParams }: PageProps<"/race">) {
                         </ul>
                       </div>
                     )}
-                    <WeekTrades trades={wk} />
+                    <WeekTrades trades={wk} title={`${who} trades`} />
                   </div>
                 ) : undefined}
               </Expandable>
@@ -388,11 +442,19 @@ export default async function RacePage({ searchParams }: PageProps<"/race">) {
         </div>
       </section>
 
+      {bot ? (
+        <p className="text-xs text-muted">
+          The bot&apos;s ruleset ({race.playbook}, frozen from the backtests): {race.note} Calls are bought at Monday&apos;s close (about 3:30 ET) on the top steady-momentum
+          stocks, skipping any that report earnings before Friday, and settle at Friday&apos;s close; the share book is reviewed each quarter. Runs Sunday 3:00, Monday 12:30 and
+          Friday 1:30 Pacific (docs/BOTS.md).
+        </p>
+      ) : (
       <p className="text-xs text-muted">
         The AI&apos;s playbook: {AI.exposure.monday}x exposure after Monday, up to {AI.exposure.wednesday}x after Wednesday (ceiling {AI.exposure.ceiling}x), {pctU(AI.perTicker, 0)} per ticker, a
         Wednesday buyback at {pctU(AI.takeProfit, 0)} captured, stops on assigned shares and covered calls. Full rules in docs/RULES.md section 10. Runs Monday 7:00, Wednesday
         7:00 and Friday 1:15 Pacific.
       </p>
+      )}
     </div>
   );
 }

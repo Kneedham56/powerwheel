@@ -37,9 +37,10 @@ const n = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 export async function loadRace(slug = "ai-vs-kyle") {
   await connection();
   const db = createAdminClient();
-  const raceRes = await db.from("races").select("id, name, starts_on, capital, playbook").eq("slug", slug).maybeSingle();
+  const raceRes = await db.from("races").select("id, name, starts_on, capital, playbook, ruleset").eq("slug", slug).maybeSingle();
   if (raceRes.error || !raceRes.data) return null; // tables not set up yet (e.g. the demo database)
-  const race = { ...raceRes.data, capital: Number(raceRes.data.capital) } as { id: string; name: string; starts_on: string; capital: number; playbook: string | null };
+  const { ruleset, ...rest } = raceRes.data as Record<string, unknown> & { ruleset?: { note?: string } | null };
+  const race = { ...rest, capital: Number(rest.capital), note: ruleset?.note ?? null } as { id: string; name: string; starts_on: string; capital: number; playbook: string | null; note: string | null };
 
   const [weeks, trades, state, reviews, lessons] = await Promise.all([
     selectAll<Record<string, unknown>>((a, b) =>
