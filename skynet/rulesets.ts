@@ -235,7 +235,7 @@ export const ETFS: string[] = [
   "XLU", "XLV", "XLY", "XME", "XOP", "XRT", "YANG", "YINN", "ZSL"
 ];
 
-export const USED_NAMES = ["Kindred", "Nasus", "Azir", "Veigar", "Talon", "Zed", "Braum", "Ornn", "Jhin", "Xayah", "Zilean", "Lux", "Taric", "Ashe", "Varus", "Shen"];
+export const USED_NAMES = ["Kindred", "Nasus", "Azir", "Veigar", "Talon", "Zed", "Braum", "Ornn", "Jhin", "Xayah", "Zilean", "Lux", "Taric", "Ashe", "Varus", "Shen", "Nautilus", "Sivir"]; // Nautilus: the TSLA covered-call rule in skynet/cc-study.ts (a study, not an engine ruleset)
 
 /** The first Skynet ruleset: the live RULES and AI as of RULES_VERSION 2026.11.16.1, unchanged. */
 export const KINDRED: Ruleset = {
@@ -617,7 +617,31 @@ export const SHEN: Ruleset = {
   },
 };
 
-export const RULESETS: Record<string, Ruleset> = { kindred: KINDRED, "kindred-roc1": KINDRED_ROC1, nasus: NASUS, azir: AZIR, veigar: VEIGAR, talon: TALON, zed: ZED, braum: BRAUM, ornn: ORNN, jhin: JHIN, xayah: XAYAH, zilean: ZILEAN, lux: LUX, taric: TARIC, ashe: ASHE, varus: VARUS, shen: SHEN };
+/**
+ * Sivir: Kyle's own plan after round 10 (round 11, 2026-11-29). Shen's two tools (Braum's 10-stock book at 0.6x, no
+ * ETFs; Ashe's weekly calls at 1% a week, skipping event weeks) plus Azir's put wheel on the margin, selling puts only
+ * on Sunday-report names in event weeks (front-week IV ÷ next week's ≥ 1.05: the weeks the calls skip, "sell when it's
+ * expensive, buy when it's cheap"). Assignment is allowed and handled like Azir (floor stop, downtrend sale, calls on 25%
+ * of a lot): Kyle's "try not to get assigned; if it's losing, sell it quickly". Cash earns the T-bill rate.
+ * Pooled over 11 lists, 2018–25: 40.5%/yr, max drawdown −39%, worst year −5%, Sharpe 1.07, average leverage 0.99
+ * (Shen 31.6 / −24 / +5 / 1.12). Event-week puts beat puts on a random 23% of names in 7 of 8 years (assigned or not),
+ * but the margin buys about what a bigger share book buys: Shen with the book at 1x made 39.1 / −38 / −2 / 1.00.
+ * The never-assigned version (every in-the-money put bought back Friday) is gentler: 33.7 / −27 / +4 / 1.12.
+ */
+export const SIVIR: Ruleset = {
+  ...AZIR,
+  name: "Sivir",
+  parent: "Shen",
+  created: "2026-11-29",
+  note: "Shen (Braum's book 0.6x + Ashe's calls 1%, no ETFs) + Azir's puts on margin, only in event weeks (front-week IV ÷ next week's ≥ 1.05). Assignment allowed, sold on Azir's stops.",
+  levers: {
+    ...SHEN.levers,
+    hold: { ...SHEN.levers!.hold!, mode: "add" },
+    prep: { ...SHEN.levers!.prep!, filters: { term: [1.05, null] } },
+  },
+};
+
+export const RULESETS: Record<string, Ruleset> = { kindred: KINDRED, "kindred-roc1": KINDRED_ROC1, nasus: NASUS, azir: AZIR, veigar: VEIGAR, talon: TALON, zed: ZED, braum: BRAUM, ornn: ORNN, jhin: JHIN, xayah: XAYAH, zilean: ZILEAN, lux: LUX, taric: TARIC, ashe: ASHE, varus: VARUS, shen: SHEN, sivir: SIVIR };
 
 export function getRuleset(name: string): Ruleset {
   const r = RULESETS[name.toLowerCase()];
