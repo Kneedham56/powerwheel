@@ -4,7 +4,8 @@ import type { Trade } from "@/lib/race";
 
 /**
  * A paper week's trades: by ticker (or, for a backtest week, the shares held at Friday's close), then one row per
- * position (its sale netted against any buyback), with skipped picks collapsed into one line. Shared by the AI race
+ * position (a sold option netted against any buyback; a bought call or a share lot against its cost), with skipped
+ * picks collapsed into one line. Shared by the AI race
  * page and the Skynet backtest page so both read the same way.
  */
 
@@ -28,16 +29,19 @@ interface PositionRow {
   qty: number;
   price: number | null;
   closePrice: number | null;
-  /** premium sold minus anything bought back */
+  /** the position's result so far: premium sold minus buybacks (wheel), or sale minus cost (bought calls, shares) */
   net: number | null;
-  collateral: number | null;
+  /** what `net` is measured against: a put's collateral, a bought call's cost, a share lot's cost */
+  base: number | null;
+  /** a bought (long) option rather than a sold one */
+  long: boolean;
   outcome: { status: string; label?: string };
 }
 
 const OPENS = new Set(["Sold put", "Sold call"]);
 
 /** One row per paper position, its sale netted against any buyback, like the Reports page's weekly detail. */
-function positionRows(trades: Trade[]): PositionRow[] {
+export function positionRows(trades: Trade[]): PositionRow[] {
   const groups = new Map<string, Trade[]>();
   for (const t of trades) {
     if (t.action === "Skipped") continue;
@@ -55,8 +59,51 @@ function positionRows(trades: Trade[]): PositionRow[] {
       const q = ls.reduce((a, l) => a + (l.qty ?? 0), 0);
       return q ? ls.reduce((a, l) => a + (l.price ?? 0) * (l.qty ?? 0), 0) / q : null;
     };
-    const has = (a: string) => legs.some((l) => l.action === a);
+    const has = (a: string) => legs.some((l) => (l.action as string) === a);
     const isOption = first.type === "put" || first.type === "call";
+    const sum = (ls: Trade[]) => ls.reduce((a, l) => a + (l.cash ?? 0), 0);
+    // a bought option (Skynet's call books): paid on Monday, sold in the money or expired worthless on Friday
+    const bought = legs.filter((l) => (l.action as string) === "Bought option");
+    if (isOption && bought.length) {
+      const sold = legs.filter((l) => (l.action as string) === "Sold option");
+      const done = sold.length > 0 || has("Option expired");
+      const cost = -sum(bought);
+      rows.push({
+        key,
+        date: legs.map((l) => l.date).sort()[0],
+        ticker: first.symbol ?? "",
+        strike: first.strike,
+        type: first.type,
+        qty: bought.reduce((a, l) => a + (l.qty ?? 0), 0),
+        price: wavg(bought),
+        closePrice: sold.length ? wavg(sold) : has("Option expired") ? 0 : null,
+        net: done ? sum(legs) : null,
+        base: cost || null,
+        long: true,
+        outcome: sold.length ? { status: "closed", label: "sold in the money" } : has("Option expired") ? { status: "expired", label: "expired worthless" } : { status: "open", label: "held" },
+      });
+      continue;
+    }
+    // a share lot (the hold book, or assigned shares): bought, then sold at a review or a stop
+    const boughtShares = legs.filter((l) => (l.action as string) === "Bought shares");
+    if (!isOption && boughtShares.length) {
+      const cost = -sum(boughtShares);
+      rows.push({
+        key,
+        date: legs.map((l) => l.date).sort()[0],
+        ticker: first.symbol ?? "",
+        strike: null,
+        type: first.type,
+        qty: boughtShares.reduce((a, l) => a + (l.qty ?? 0), 0),
+        price: wavg(boughtShares),
+        closePrice: sales.length ? wavg(sales) : null,
+        net: sales.length ? sum(legs) : null,
+        base: cost || null,
+        long: false,
+        outcome: sales.length ? { status: "closed", label: "sold" } : { status: "open", label: "held" },
+      });
+      continue;
+    }
     const outcome = buys.length
       ? { status: "closed", label: "bought back" }
       : has("Called away")
@@ -78,11 +125,13 @@ function positionRows(trades: Trade[]): PositionRow[] {
       price: opens.length ? wavg(opens) : first.price,
       closePrice: buys.length ? wavg(buys) : !isOption && sales.length && legs.some((l) => (l.action as string) === "Bought shares") ? wavg(sales) : null,
       net: isOption ? [...opens, ...buys].reduce((a, l) => a + (l.cash ?? 0), 0) : null,
-      collateral: isOption && first.strike ? first.strike * 100 * qty : null,
+      base: isOption && first.strike ? first.strike * 100 * qty : null,
+      long: false,
       outcome,
     });
   }
   const typeOrder = (t: Trade["type"]) => (t === "put" ? 0 : t === "call" ? 1 : 2);
+  // wheel rows first, then bought calls, then shares
   return rows.sort((a, b) => typeOrder(a.type) - typeOrder(b.type) || (b.net ?? 0) - (a.net ?? 0));
 }
 
@@ -129,8 +178,8 @@ export function WeekTrades({ trades, title = "AI trades", holdings }: { trades: 
               <th>Type</th>
               <th>Qty</th>
               <th>Price</th>
-              <th>Net premium</th>
-              <th>ROC</th>
+              <th title="sold options: premium kept after buybacks; bought calls and shares: sale minus cost (blank while still held)">Result</th>
+              <th title="sold puts: on the collateral; bought calls: on the premium paid; shares: on the cost">Return</th>
               <th>Outcome</th>
             </tr>
           </thead>
@@ -140,11 +189,14 @@ export function WeekTrades({ trades, title = "AI trades", holdings }: { trades: 
                 <td>{shortDate(r.date)}</td>
                 <td className="font-medium">{r.ticker}</td>
                 <td>{px(r.strike)}</td>
-                <td>{r.type === "put" || r.type === "call" ? <OptionTypePill type={r.type} /> : <span className="pill border border-border">Shares</span>}</td>
+                <td>
+                  {r.type === "put" || r.type === "call" ? <OptionTypePill type={r.type} /> : <span className="pill border border-border">Shares</span>}
+                  {r.long && <span className="ml-1 text-xs text-muted">bought</span>}
+                </td>
                 <td>{px(r.qty)}</td>
                 <td>{r.closePrice !== null ? `${money(r.price ?? 0)} → ${money(r.closePrice)}` : r.price !== null ? money(r.price) : "—"}</td>
                 <td className={tone(r.net)}>{r.net !== null ? money(r.net) : "—"}</td>
-                <td className={tone(r.net)}>{r.net !== null && r.collateral ? pct(r.net / r.collateral, 2) : "—"}</td>
+                <td className={tone(r.net)}>{r.net !== null && r.base ? pct(r.net / r.base, r.long ? 0 : 2) : "—"}</td>
                 <td>
                   <StatusPill status={r.outcome.status} label={r.outcome.label} />
                 </td>
