@@ -36,8 +36,8 @@ The AI forecasting / watchlist ideas in `docs/PRD-v1.0.md` are **parked**; curre
 - Tables: `races`, `race_state` (engine state, version-pinned), `race_weeks`, `race_trades`, `race_reviews`, `race_lessons` (proposed rule changes; nothing changes a rule until Kyle adopts it). `/race` is private; Kyle's side shows returns and per-trade results, never his account value.
 
 ## Skynet paper bots
-- Frozen Skynet rulesets trading on paper every week next to the race, against the same real account: Shen, Varus, Braum and Ashe (all skip ETFs). Each is a `races` row with `playbook` (the ruleset key) and `ruleset` (the pinned snapshot); decisions come from `skynet/engine.ts`, the code the backtests run.
-- `scripts/bots.ts` (`npm run bots -- …`, I/O and DB) + `docs/BOTS.md` (the Sunday ranking, Monday 3:30pm ET entry, Friday settlement routines). The Sunday ranking goes to `skynet_weeks`; the universe is `scripts/bots-universe.json` (676 stocks that traded $100M+/day in 2025; the Robinhood scanner can't list them). `/race?race=skynet-shen` etc. shows each bot; the races table at the top compares them.
+- Frozen Skynet rulesets trading on paper every week next to the race, against the same real account: Shen, Varus, Braum, Ashe and Seraphine (all skip ETFs; Seraphine also sells puts in earnings weeks, so she runs Wednesdays too, from `scripts/bots-puts.ts`). Each is a `races` row with `playbook` (the ruleset key) and `ruleset` (the pinned snapshot); decisions come from `skynet/engine.ts`, the code the backtests run.
+- `scripts/bots.ts` (`npm run bots -- …`, I/O and DB) + `docs/BOTS.md` (the Sunday ranking, Monday 3:30pm ET entry, Wednesday put-bot run, Friday settlement routines). The Sunday ranking goes to `skynet_weeks`; the universe is `scripts/bots-universe.json` (676 stocks that traded $100M+/day in 2025; the Robinhood scanner can't list them). `/race?race=skynet-shen` etc. shows each bot; the races table at the top compares them.
 - Paper only, like the race. Never put an account value anywhere but the database.
 
 ## Skynet (backtest research)

@@ -10,6 +10,8 @@
  *   npm run bots -- rank <sunday.json> [--dry-run]      # Sunday: features + ranking, saved to skynet_weeks
  *   npm run bots -- plan                                # Monday: what to quote (calls, spots)
  *   npm run bots -- monday <monday.json> [--dry-run]    # Monday: every bot's entry
+ *   npm run bots -- wed-plan                            # Wednesday (put bots): what to quote and fetch
+ *   npm run bots -- wednesday <wednesday.json> [--dry-run]  # Wednesday: take profit, stops, new puts
  *   npm run bots -- friday-plan                         # Friday: the closes to fetch
  *   npm run bots -- friday <friday.json> [--dry-run]    # Friday: settle and score the week
  */
@@ -17,10 +19,12 @@ import "./env";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { createAdminClient, selectAll } from "../src/lib/supabase";
+import type { CandidateRow } from "../src/lib/prep";
 import { finishWeek, newState, type RaceState, type RunResult, type Trade } from "../src/lib/race";
-import { FUNDS, type Bar, type OptionQuote } from "../src/lib/rules";
-import { friday as skyFriday, monday as skyMonday, regimeScale, type Regime } from "../skynet/engine";
+import { FUNDS, SECTOR_FUND, type Bar, type OptionQuote } from "../src/lib/rules";
+import { friday as skyFriday, monday as skyMonday, regimeScale, wednesday as skyWednesday, type Regime } from "../skynet/engine";
 import { holdFeatures, type HoldFeatures, type HoldInput } from "../skynet/hold";
+import { PUT_FLOOR, putCandidates, putEvent, putWindow, sellsPuts, wheelLot, wheelNames, type PutWeek } from "./bots-puts";
 import { longFeatures, type LongMondayInput } from "../skynet/longs";
 import { ETFS, getRuleset, type Ruleset } from "../skynet/rulesets";
 import { num, parseBars, parseOptions, readAnswer, type Any } from "./answers";
@@ -35,7 +39,9 @@ const BOTS = [
   { key: "varus", name: "Varus (Skynet): picks 0.7x + calls 2.5%" },
   { key: "braum", name: "Braum (Skynet): the picks, shares only" },
   { key: "ashe", name: "Ashe (Skynet): the calls only, 3%" },
+  { key: "seraphine", name: "Seraphine (Skynet): Shen + puts in earnings weeks" },
 ];
+
 
 function pinned(key: string): Ruleset {
   const rs = getRuleset(key);
@@ -118,6 +124,7 @@ interface Week {
   vix: number | null;
   top: { symbol: string; smooth: number | null; mom12: number | null; price: number }[];
   scanned: number;
+  puts?: PutWeek;
 }
 
 async function weekFor(date: string): Promise<{ week_of: string; data: Week }> {
@@ -143,6 +150,31 @@ function json<T>(manifest: string, p?: string): T | null {
 }
 
 // ---------------------------------------------------------------------------
+// the put bots (Seraphine)
+// ---------------------------------------------------------------------------
+
+type Earn = Map<string, { date: string; timing: string | null }>;
+
+/** get_earnings_calendar answers: symbol → its report date and timing ("am", "pm" or null). */
+function readEarnings(fs: string[]): Earn {
+  const earn: Earn = new Map();
+  for (const f of fs) {
+    const a = readAnswer(f) as Any;
+    for (const r of (a?.data?.results ?? []) as Any[]) if (r.symbol && r.report?.date) earn.set(String(r.symbol), { date: String(r.report.date), timing: r.report.timing ?? null });
+  }
+  return earn;
+}
+
+/** Each stock's theme (sector), as the latest Sunday prep reports have it: what the backtests' sectors.json holds. */
+async function sectors(): Promise<Record<string, string>> {
+  const { data, error } = await db.from("prep_reports").select("week_of, candidates:data->candidates").eq("kind", "sunday").order("week_of", { ascending: false }).limit(26);
+  if (error) throw new Error(error.message);
+  const out: Record<string, string> = {};
+  for (const r of (data ?? []) as Any[]) for (const c of (r.candidates ?? []) as Any[]) if (c.symbol && !(c.symbol in out) && !FUNDS[c.symbol] && SECTOR_FUND[c.theme]) out[c.symbol] = c.theme;
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Sunday
 // ---------------------------------------------------------------------------
 
@@ -155,7 +187,8 @@ function json<T>(manifest: string, p?: string): T | null {
 const UNIVERSE: string[] = JSON.parse(readFileSync(resolve(__dirname, "bots-universe.json"), "utf8"));
 
 function cmdSymbols() {
-  const syms = [...new Set(["SPY", ...UNIVERSE])].sort();
+  // the sector funds too: Seraphine's report reads their rotation quadrants
+  const syms = [...new Set(["SPY", ...UNIVERSE, ...Object.keys(FUNDS)])].sort();
   const start = addDays(todayPt(), -430);
   const batches: string[][] = [];
   for (let i = 0; i < syms.length; i += 10) batches.push(syms.slice(i, i + 10));
@@ -180,7 +213,7 @@ function barsWithVolume(fs: string[]) {
 }
 
 async function cmdRank(path: string, dryRun: boolean) {
-  const m = JSON.parse(readFileSync(path, "utf8")) as { run_date?: string; through?: string; daily?: string[]; vix?: string };
+  const m = JSON.parse(readFileSync(path, "utf8")) as { run_date?: string; through?: string; daily?: string[]; vix?: string; earnings?: string[] };
   const runDate = m.run_date ?? todayPt();
   const daily = files(path, m.daily);
   let bars = parseBars(daily);
@@ -215,6 +248,22 @@ async function cmdRank(path: string, dryRun: boolean) {
   const top = order.slice(0, 30).map((s) => ({ symbol: s, smooth: hold[s].smooth, mom12: hold[s].mom12, price: hold[s].price ?? bars[s].at(-1)!.close }));
   const data: Week = { as_of: asOf, hold, long, big, dv, spy: spy.slice(-260).map((x) => x.close), vix, top, scanned: UNIVERSE.length - missing.length };
   const wk = weekOf(runDate);
+  // the put bots' list: this week's earnings names that pass the size test, with their bars (see PutWeek)
+  const earnFiles = files(path, m.earnings);
+  if (earnFiles.length) {
+    const earn = readEarnings(earnFiles);
+    const fri = addDays(wk, 4);
+    const events = big
+      .filter((s) => !ETFS.includes(s) && !(s in FUNDS) && earn.has(s) && putEvent(earn.get(s)!, wk, fri))
+      .map((s) => ({ symbol: s, ...earn.get(s)! }));
+    const held = new Set<string>();
+    for (const b of await bots()) if (sellsPuts(b.ruleset)) for (const s of wheelNames((await loadState(b)).state)) held.add(s);
+    const keep = [...new Set(["SPY", ...Object.keys(FUNDS), ...events.map((e) => e.symbol), ...held])].filter((s) => bars[s]?.length);
+    data.puts = { events, bars: Object.fromEntries(keep.map((s) => [s, bars[s].slice(-260)])) };
+    const nf = Object.keys(FUNDS).filter((s) => bars[s]?.length).length;
+    console.log(`Put bots: ${events.length} names report earnings this week: ${events.map((e) => e.symbol).join(", ") || "none"}. Sector funds with bars: ${nf} of ${Object.keys(FUNDS).length}.`);
+    if (nf < Object.keys(FUNDS).length) console.log("! some sector funds have no bars (their rotation quadrant is unranked)");
+  } else console.log("No earnings calendar given: the put bots sell no puts this week.");
   console.log(`Week of ${wk} (closes through ${asOf}): ${UNIVERSE.length - missing.length} of ${UNIVERSE.length} names have bars, ${Object.keys(hold).length} with a year of them, ${big.length} pass the $100M/day size test. VIX ${vix ?? "?"}.`);
   if (missing.length > UNIVERSE.length * 0.05) console.log(`! ${missing.length} names have no bars (a batch missing?): ${missing.slice(0, 20).join(", ")}${missing.length > 20 ? " …" : ""}`);
   console.log(`Top 10 by steady up weeks + 12-month momentum: ${top.slice(0, 10).map((t) => t.symbol).join(", ")}`);
@@ -236,18 +285,37 @@ async function cmdPlan(date: string) {
   const bs = await bots();
   const friday = addDays(week_of, 4);
   const held = new Set<string>();
+  const covered: { symbol: string; min_strike: number; max_strike: number }[] = [];
+  const putNames = new Set<string>();
   for (const b of bs) {
     const { state } = await loadState(b);
     for (const l of state.lots) held.add(l.symbol);
+    if (!sellsPuts(b.ruleset)) continue;
+    for (const s of wheelNames(state)) putNames.add(s);
+    // covered calls on assigned shares (the wheel's), at or above cost
+    if (b.ruleset.ai.coveredCall.use)
+      for (const l of state.lots.filter(wheelLot)) covered.push({ symbol: l.symbol, min_strike: +Math.max(l.cost, l.mark).toFixed(2), max_strike: +(Math.max(l.cost, l.mark) * 1.2).toFixed(2) });
   }
+  for (const e of data.puts?.events ?? []) putNames.add(e.symbol);
   const callNames = data.top.slice(0, CALL_DEPTH);
-  const spots = [...new Set([...held, ...data.top.map((t) => t.symbol)])].sort();
+  const spots = [...new Set([...held, ...putNames, "SPY", ...data.top.map((t) => t.symbol)])].sort();
+  const close = (s: string) => data.puts?.bars[s]?.at(-1)?.close ?? data.top.find((t) => t.symbol === s)?.price ?? null;
+  const anyPuts = bs.some((b) => sellsPuts(b.ruleset));
   console.log(JSON.stringify({
     week_of,
     expiry: friday,
     next_expiry: addDays(friday, 7),
     spots: { symbols: spots, why: "live prices: the share books buy and mark at these; get_equity_quotes, save {SYM: last_trade_price}" },
     calls: callNames.map((t) => ({ symbol: t.symbol, close: t.price, this_week: { expiry: friday, min_strike: +(t.price * 0.99).toFixed(2), max_strike: +(t.price * 1.15).toFixed(2), note: "every strike in the window, or up to 10 nearest 0.3 delta" }, next_week_atm: { expiry: addDays(friday, 7), strike_near: t.price } })),
+    ...(anyPuts
+      ? {
+          puts: [...putNames].sort().filter((s) => close(s) !== null).map((s) => putWindow(s, close(s)!, friday)),
+          covered_calls: covered.length ? { expiry: friday, names: covered, note: "call quotes for assigned shares: put them in calls.json with the rest" } : undefined,
+          puts_note: data.puts
+            ? "Seraphine's names: this week's earnings reports (from Sunday) and what she holds. Save every row in one puts.json, the same shape as calls.json, and list it in monday.json's puts."
+            : "No Sunday earnings list this week (Sunday ran without the calendar): the put bots sell no puts.",
+        }
+      : {}),
     earnings: "get_earnings_calendar (days 7): names reporting before the calls expire are skipped. Save the answer and list it in monday.json's earnings.",
     note: "If a name has no contracts expiring this Friday, use this week's last expiry (a holiday Thursday). Next week's at-the-money call is a fallback event-week test when no calendar is given.",
   }, null, 2));
@@ -268,11 +336,12 @@ function termRatio(rows: OptionQuote[], spot: number, expiry: string) {
 }
 
 async function cmdMonday(path: string, dryRun: boolean) {
-  const m = JSON.parse(readFileSync(path, "utf8")) as { date?: string; calls?: string[]; spots?: string; earnings?: string[] };
+  const m = JSON.parse(readFileSync(path, "utf8")) as { date?: string; calls?: string[]; puts?: string[]; spots?: string; earnings?: string[] };
   const date = m.date ?? todayPt();
   const { week_of, data } = await weekFor(date);
   const spots = json<Record<string, number>>(path, m.spots) ?? {};
   const calls = files(path, m.calls).length ? parseOptions(files(path, m.calls), "call") : {};
+  const puts = files(path, m.puts).length ? parseOptions(files(path, m.puts), "put") : {};
   const friday = addDays(week_of, 4);
   const expiryOf = (sym: string) => [...new Set((calls[sym] ?? []).map((q) => q.expiry))].sort().filter((e) => e >= date && e <= friday).at(-1);
   const weekExpiry = Object.keys(calls).map(expiryOf).filter(Boolean).sort().at(-1) ?? friday;
@@ -286,11 +355,7 @@ async function cmdMonday(path: string, dryRun: boolean) {
   // backtests' vendor IVs on a Friday, so when the earnings calendar is given the bots use it directly: a name that
   // reports between Monday and the call's expiry is skipped (a Monday-morning report has already happened: kept).
   // term is set to 2 (skip) or 1 (keep); the IV ratio is printed beside it.
-  const earn = new Map<string, { date: string; timing: string | null }>();
-  for (const f of files(path, m.earnings)) {
-    const a = readAnswer(f) as Any;
-    for (const r of (a?.data?.results ?? []) as Any[]) if (r.symbol && r.report?.date) earn.set(String(r.symbol), { date: String(r.report.date), timing: r.report.timing ?? null });
-  }
+  const earn = readEarnings(files(path, m.earnings));
   const useCalendar = files(path, m.earnings).length > 0;
   const feats: Record<string, Record<string, number | null>> = {};
   for (const sym of Object.keys(calls)) {
@@ -303,12 +368,24 @@ async function cmdMonday(path: string, dryRun: boolean) {
     feats[sym] = { ...data.long[sym], term };
     console.log(`  ${sym}: ${useCalendar ? (event ? `earnings ${e!.date}${e!.timing ? ` ${e!.timing}` : ""}: skip` : "no earnings this week") : "no calendar given"}; IV ratio ${ratio?.toFixed(2) ?? "?"}`);
   }
-  for (const b of await bots()) {
+  const all = await bots();
+  const secs = all.some((b) => sellsPuts(b.ruleset)) && data.puts ? await sectors() : {};
+  const saved: Record<string, CandidateRow[]> = {};
+  for (const b of all) {
     const rs = b.ruleset;
     const { state, version } = await loadState(b);
     if (state.current) {
       console.log(`${b.slug}: REFUSED, week ${state.current.week} is still open (Friday didn't run). Nothing done.`);
       continue;
+    }
+    // the put bots: Skynet's report over this week's earnings names (see putCandidates)
+    const cands = sellsPuts(rs) ? putCandidates(rs, data.puts, data.dv, MIN_DV, week_of, puts, secs, spots, wheelNames(state), date) : [];
+    if (sellsPuts(rs)) {
+      saved[b.playbook] = cands;
+      const ok = cands.filter((c) => c.eligible);
+      console.log(`\n${b.name}: ${data.puts ? `${ok.length} put candidates of ${cands.length}: ${ok.map((c) => `${c.symbol} (score ${c.score})`).join(", ") || "none"}` : "no Sunday earnings list: no puts this week"}`);
+      for (const c of cands.filter((x) => !x.eligible)) console.log(`  ${c.symbol}: not a pick (${[c.put_call, ...c.flags].join("; ")})`);
+      if (data.puts && !Object.keys(puts).length) console.log("  ! no put quotes given");
     }
     const hold: HoldInput | undefined = rs.levers?.hold
       ? {
@@ -327,10 +404,92 @@ async function cmdMonday(path: string, dryRun: boolean) {
     const longs: LongMondayInput | undefined = rs.levers?.longs
       ? { feats, big: Object.keys(feats), funds: Object.keys(FUNDS), expiry: weekExpiry, books: (sym, type) => (type === "call" ? (calls[sym] ?? []) : []), spots, riskOn: regimeScale(rs, g) >= 1 }
       : undefined;
-    const res = skyMonday(rs, EO, state, { date, expiry: weekExpiry, candidates: [], quotes: { puts: {}, calls: {} }, spots, hold, longs }, g);
+    const res = skyMonday(rs, EO, state, { date, expiry: weekExpiry, candidates: cands, quotes: { puts: sellsPuts(rs) ? puts : {}, calls: sellsPuts(rs) ? calls : {} }, spots, hold, longs }, g);
     const bought = res.trades.filter((t) => t.action !== "Skipped");
     console.log(`\n${b.name}: ${bought.length} trades`);
     for (const t of bought) console.log(`  ${t.action} ${t.symbol} ${t.type === "shares" ? "" : `${t.strike} ${t.type} ${t.expiration} `}x${t.qty} @ ${t.price}  ${t.note ?? ""}`.trimEnd());
+    if (!dryRun) await save(b, version, res);
+  }
+  // Wednesday reuses Monday's report (the backtests trade one Sunday report all week)
+  if (!dryRun && data.puts && Object.keys(saved).length) {
+    const { error } = await db.from("skynet_weeks").update({ data: { ...data, puts: { ...data.puts, candidates: { ...data.puts.candidates, ...saved } } } }).eq("week_of", week_of);
+    if (error) throw new Error(`saving the put report: ${error.message}`);
+  }
+  console.log(dryRun ? "\ndry run: nothing saved" : "\nsaved");
+}
+
+// ---------------------------------------------------------------------------
+// Wednesday (the put bots)
+// ---------------------------------------------------------------------------
+
+async function putBots() {
+  return (await bots()).filter((b) => sellsPuts(b.ruleset));
+}
+
+async function cmdWedPlan(date: string) {
+  const { week_of, data } = await weekFor(date);
+  const open: { symbol: string; strike: number; expiry: string }[] = [];
+  const calls: { symbol: string; strike: number; expiry: string }[] = [];
+  const quote = new Map<string, number>();
+  const bars = new Set<string>();
+  const spots = new Set<string>(["SPY"]);
+  let expiry = addDays(week_of, 4);
+  for (const b of await putBots()) {
+    const { state } = await loadState(b);
+    if (!state.current) continue;
+    expiry = state.current.expiry;
+    for (const o of state.options) (o.type === "put" ? open : calls).push({ symbol: o.symbol, strike: o.strike, expiry: o.expiration });
+    for (const l of state.lots) spots.add(l.symbol);
+    for (const s of wheelNames(state)) bars.add(s);
+    const held = new Set(state.options.filter((o) => o.type === "put").map((o) => o.symbol));
+    for (const c of data.puts?.candidates?.[b.playbook] ?? []) if (c.eligible && !held.has(c.symbol)) quote.set(c.symbol, c.last);
+  }
+  for (const o of open) spots.add(o.symbol);
+  for (const s of quote.keys()) spots.add(s);
+  console.log(
+    JSON.stringify(
+      {
+        week_of,
+        expiry,
+        open_puts: { rows: open, why: "re-quote each at its own strike and expiry (take profit at 70%, closes below the floor)" },
+        new_puts: [...quote].map(([s, px]) => ({ symbol: s, close: px, this_week: { expiry, min_strike: +(px * PUT_FLOOR).toFixed(2), max_strike: +px.toFixed(2) } })),
+        covered_calls: { rows: calls, why: "re-quote each (a stopped-out lot buys its call back first)" },
+        daily_bars: { symbols: [...bars].sort(), interval: "day", start_time: `${addDays(date, -45)}T00:00:00Z`, why: "closes through yesterday: the floor stop for assigned shares and open puts" },
+        spots: { symbols: [...spots].sort(), why: "get_equity_quotes, save {SYM: last_trade_price}" },
+        note: "Save the puts (open + new) in one puts.json and the calls in calls.json, the same shape as Monday's.",
+      },
+      null,
+      2,
+    ),
+  );
+}
+
+async function cmdWednesday(path: string, dryRun: boolean) {
+  const m = JSON.parse(readFileSync(path, "utf8")) as { date?: string; puts?: string[]; calls?: string[]; spots?: string; daily?: string[] };
+  const date = m.date ?? todayPt();
+  const { week_of, data } = await weekFor(date);
+  const spots = json<Record<string, number>>(path, m.spots) ?? {};
+  const puts = files(path, m.puts).length ? parseOptions(files(path, m.puts), "put") : {};
+  const calls = files(path, m.calls).length ? parseOptions(files(path, m.calls), "call") : {};
+  // floors use closes through yesterday, as the race does
+  const raw = files(path, m.daily).length ? parseBars(files(path, m.daily)) : {};
+  const bars = Object.fromEntries(Object.entries(raw).map(([s, b]) => [s, b.filter((x) => x.date < date)]));
+  const g: Regime = { spy: data.spy, vix: data.vix, px: spots.SPY ? { SPY: spots.SPY } : {} };
+  for (const b of await putBots()) {
+    const { state, version } = await loadState(b);
+    if (!state.current) {
+      console.log(`${b.slug}: no week open (Monday skipped); nothing to do.`);
+      continue;
+    }
+    if (state.lastRun?.kind === "wednesday" && state.lastRun.week === state.current.week) {
+      console.log(`${b.slug}: REFUSED, Wednesday already ran for week ${state.current.week}.`);
+      continue;
+    }
+    const cands = data.puts?.candidates?.[b.playbook] ?? [];
+    const res = skyWednesday(b.ruleset, EO, state, { date, candidates: cands, quotes: { puts, calls }, spots, bars }, g);
+    const done = res.trades.filter((t) => t.action !== "Skipped");
+    console.log(`\n${b.name} (week of ${week_of}): ${done.length} trades`);
+    for (const t of done) console.log(`  ${t.action} ${t.symbol} ${t.type === "shares" ? "" : `${t.strike} ${t.type} ${t.expiration} `}x${t.qty} @ ${t.price}  ${t.note ?? ""}`.trimEnd());
     if (!dryRun) await save(b, version, res);
   }
   console.log(dryRun ? "\ndry run: nothing saved" : "\nsaved");
@@ -350,9 +509,11 @@ async function cmdFridayPlan(date: string) {
   for (const b of await bots()) {
     const { state } = await loadState(b);
     for (const l of state.lots) syms.add(l.symbol);
+    for (const o of state.options) syms.add(o.symbol);
     for (const p of ((state as RaceState & { longs?: LongPos[] }).longs ?? [])) syms.add(p.symbol);
   }
-  console.log(JSON.stringify({ date, daily_bars: { symbols: [...syms].sort(), interval: "day", start_time: `${addDays(date, -10)}T00:00:00Z`, why: "official closes: the calls settle and the share books are marked at them" }, opponent: "the same opponent value as the AI-vs-Kyle race (get_portfolio total_value, pending_deposits, flows)" }, null, 2));
+  // 45 days: the put bots' floor stop on assigned shares needs a month of closes
+  console.log(JSON.stringify({ date, daily_bars: { symbols: [...syms].sort(), interval: "day", start_time: `${addDays(date, -45)}T00:00:00Z`, why: "official closes: options settle (puts assigned, calls called away or worth their intrinsic value) and the share books are marked at them" }, opponent: "the same opponent value as the AI-vs-Kyle race (get_portfolio total_value, pending_deposits, flows)" }, null, 2));
 }
 
 async function cmdFriday(path: string, dryRun: boolean) {
@@ -364,7 +525,7 @@ async function cmdFriday(path: string, dryRun: boolean) {
     const { state, version } = await loadState(b);
     const closes: Record<string, number> = {};
     const provisional: string[] = [];
-    const syms = [...state.lots.map((l) => l.symbol), ...((state as RaceState & { longs?: LongPos[] }).longs ?? []).map((p) => p.symbol)];
+    const syms = [...state.lots.map((l) => l.symbol), ...state.options.map((o) => o.symbol), ...((state as RaceState & { longs?: LongPos[] }).longs ?? []).map((p) => p.symbol)];
     for (const s of new Set(syms)) {
       const c = (bars[s] as Bar[] | undefined)?.find((x) => x.date === date)?.close;
       if (c !== undefined) closes[s] = c;
@@ -467,12 +628,16 @@ async function main() {
       return cmdPlan(date);
     case "monday":
       return cmdMonday(file!, dry);
+    case "wed-plan":
+      return cmdWedPlan(date);
+    case "wednesday":
+      return cmdWednesday(file!, dry);
     case "friday-plan":
       return cmdFridayPlan(date);
     case "friday":
       return cmdFriday(file!, dry);
     default:
-      console.log("npm run bots -- init|status|symbols|rank|plan|monday|friday-plan|friday (see scripts/bots.ts)");
+      console.log("npm run bots -- init|status|symbols|rank|plan|monday|wed-plan|wednesday|friday-plan|friday (see scripts/bots.ts)");
   }
 }
 
