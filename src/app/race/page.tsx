@@ -4,7 +4,8 @@ import { RaceChart } from "@/components/race/RaceChart";
 import { WeekTrades } from "@/components/race/WeekTrades";
 import { Expandable, OptionTypePill, PageTitle, Stat, StatusPill } from "@/components/ui";
 import { gradeAi, type GradedTrade, type RaceState, type Review, type Trade } from "@/lib/race";
-import { loadRace } from "@/lib/race-db";
+import Link from "next/link";
+import { listRaces, loadRace, type RaceListItem } from "@/lib/race-db";
 import { AI, RULES_VERSION, dayLabel } from "@/lib/rules";
 
 // Private page (behind the password). Kyle's side is shown as returns and per-trade results, never his account value.
@@ -204,8 +205,50 @@ function OpenPositions({ state }: { state: RaceState }) {
   );
 }
 
-export default async function RacePage() {
-  const data = await loadRace();
+/** Every race: the AI-vs-Kyle race and the Skynet bots, latest result each; click one to open it. */
+function Races({ list, current }: { list: RaceListItem[]; current: string }) {
+  if (list.length < 2) return null;
+  return (
+    <div className="card overflow-x-auto">
+      <h2 className="font-medium">The races</h2>
+      <p className="mt-0.5 text-xs text-muted">Paper bots on the same weeks, each against the real Individual account. Skynet bots run a frozen backtested ruleset; Kyle&apos;s column is the same for all.</p>
+      <table className="mt-2 w-full text-right text-sm tabular-nums">
+        <thead className="text-xs text-muted">
+          <tr className="border-b border-border">
+            <th className="py-1.5 text-left font-medium">Race</th>
+            <th className="font-medium">Since</th>
+            <th className="font-medium">Weeks</th>
+            <th className="font-medium">Bot return</th>
+            <th className="font-medium">Bot max DD</th>
+            <th className="font-medium">Kyle return</th>
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((r) => (
+            <tr key={r.slug} className={`border-b border-border/60 ${r.slug === current ? "bg-accent/10" : ""}`}>
+              <td className="py-1.5 text-left">
+                <Link href={`/race?race=${r.slug}`} className="font-medium hover:underline">
+                  {r.name}
+                </Link>
+                {r.retired_on && <span className="ml-2 text-xs text-muted">retired {r.retired_on}</span>}
+              </td>
+              <td className="text-muted">{r.starts_on}</td>
+              <td className="text-muted">{r.week ?? 0}</td>
+              <td className={tone(r.ai_return)}>{spct(r.ai_return)}</td>
+              <td>{pctU(r.ai_max_drawdown)}</td>
+              <td className={tone(r.opp_return)}>{spct(r.opp_return)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export default async function RacePage({ searchParams }: PageProps<"/race">) {
+  const sp = await searchParams;
+  const slug = typeof sp.race === "string" ? sp.race : "ai-vs-kyle";
+  const [data, list] = await Promise.all([loadRace(slug), listRaces()]);
   if (!data) {
     return (
       <div className="card max-w-xl space-y-2">
@@ -230,7 +273,7 @@ export default async function RacePage() {
   return (
     <div className="space-y-8">
       <div>
-        <PageTitle>AI vs Kyle</PageTitle>
+        <PageTitle>{race.playbook ? race.name : "AI vs Kyle"}</PageTitle>
         <p className="-mt-3 max-w-3xl text-sm text-muted">
           {last && last.week > 0 ? (
             <>
@@ -240,10 +283,14 @@ export default async function RacePage() {
           ) : (
             "The race has started; the first result lands Friday."
           )}{" "}
-          The AI trades paper money by the same rules (version {RULES_VERSION}) with its own playbook.
+          {race.playbook
+            ? `A Skynet bot: it trades paper money by the frozen ${race.playbook} ruleset from the backtests, on live prices.`
+            : `The AI trades paper money by the same rules (version ${RULES_VERSION}) with its own playbook.`}
           {state?.current ? ` Week ${state.current.week} is open until ${dayLabel(state.current.expiry)}.` : ""}
         </p>
       </div>
+
+      <Races list={list} current={slug} />
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Stat label="AI return" value={spct(last?.ai_return)} tone={tone(last?.ai_return)} sub={last?.ai_week_return !== null && last?.ai_week_return !== undefined ? `${spct(last.ai_week_return)} last week` : undefined} />

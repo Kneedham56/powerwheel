@@ -37,9 +37,9 @@ const n = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 export async function loadRace(slug = "ai-vs-kyle") {
   await connection();
   const db = createAdminClient();
-  const raceRes = await db.from("races").select("id, name, starts_on, capital").eq("slug", slug).maybeSingle();
+  const raceRes = await db.from("races").select("id, name, starts_on, capital, playbook").eq("slug", slug).maybeSingle();
   if (raceRes.error || !raceRes.data) return null; // tables not set up yet (e.g. the demo database)
-  const race = { ...raceRes.data, capital: Number(raceRes.data.capital) } as { id: string; name: string; starts_on: string; capital: number };
+  const race = { ...raceRes.data, capital: Number(raceRes.data.capital) } as { id: string; name: string; starts_on: string; capital: number; playbook: string | null };
 
   const [weeks, trades, state, reviews, lessons] = await Promise.all([
     selectAll<Record<string, unknown>>((a, b) =>
@@ -77,4 +77,30 @@ export async function loadRace(slug = "ai-vs-kyle") {
     reviews: (reviews.data ?? []).map((r) => r.data as Review),
     lessons: (lessons.data ?? []) as Lesson[],
   };
+}
+
+export interface RaceListItem {
+  slug: string;
+  name: string;
+  playbook: string | null;
+  retired_on: string | null;
+  starts_on: string;
+  week: number | null;
+  ai_return: number | null;
+  ai_max_drawdown: number | null;
+  opp_return: number | null;
+}
+
+/** Every race (the AI-vs-Kyle race and the Skynet bots) with its latest week, for the switcher on /race. */
+export async function listRaces(): Promise<RaceListItem[]> {
+  await connection();
+  const db = createAdminClient();
+  const { data, error } = await db.from("races").select("id, slug, name, playbook, retired_on, starts_on").order("starts_on");
+  if (error || !data) return [];
+  const out: RaceListItem[] = [];
+  for (const r of data) {
+    const { data: w } = await db.from("race_weeks").select("week, ai_return, ai_max_drawdown, opp_return").eq("race_id", r.id).order("week", { ascending: false }).limit(1).maybeSingle();
+    out.push({ slug: r.slug, name: r.name, playbook: r.playbook ?? null, retired_on: r.retired_on ?? null, starts_on: r.starts_on, week: w?.week ?? null, ai_return: n(w?.ai_return), ai_max_drawdown: n(w?.ai_max_drawdown), opp_return: n(w?.opp_return) });
+  }
+  return out;
 }

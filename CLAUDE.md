@@ -35,6 +35,11 @@ The AI forecasting / watchlist ideas in `docs/PRD-v1.0.md` are **parked**; curre
 - `src/lib/race.ts` (pure engine: Monday entry, Wednesday take-profit and redeploy, Friday settlement, the review that grades both sides' trades) + `scripts/race.ts` (`npm run race -- …`, I/O and DB) + `docs/RACE.md` (the runbook the Monday, Wednesday and Friday routines follow). It trades the week's Sunday report from `prep_reports`, so rule changes reach it on the next run.
 - Tables: `races`, `race_state` (engine state, version-pinned), `race_weeks`, `race_trades`, `race_reviews`, `race_lessons` (proposed rule changes; nothing changes a rule until Kyle adopts it). `/race` is private; Kyle's side shows returns and per-trade results, never his account value.
 
+## Skynet paper bots
+- Frozen Skynet rulesets trading on paper every week next to the race, against the same real account: Shen, Varus, Braum and Ashe (all skip ETFs). Each is a `races` row with `playbook` (the ruleset key) and `ruleset` (the pinned snapshot); decisions come from `skynet/engine.ts`, the code the backtests run.
+- `scripts/bots.ts` (`npm run bots -- …`, I/O and DB) + `docs/BOTS.md` (the Sunday ranking, Monday 3:30pm ET entry, Friday settlement routines). The Sunday ranking goes to `skynet_weeks`; the universe is `scripts/bots-universe.json` (676 stocks that traded $100M+/day in 2025; the Robinhood scanner can't list them). `/race?race=skynet-shen` etc. shows each bot; the races table at the top compares them.
+- Paper only, like the race. Never put an account value anywhere but the database.
+
 ## Skynet (backtest research)
 - A research bot that replays rulesets over historical data. It's kept **separate from production**: it never changes `rules.ts`, prep or the race; Kyle adopts a Skynet ruleset explicitly.
 - Skynet rulesets are named after random League of Legends champions, never reused. Sweep variants hang under a parent, like "Ahri · delta 0.22".
