@@ -53,3 +53,22 @@ export async function loadPrep(week?: string) {
     log,
   };
 }
+
+/** Skynet's weekly picks (skynet_weeks, written by `npm run bots -- rank`): market data only, safe for the public page. */
+export interface SkynetPicks {
+  week_of: string;
+  as_of: string;
+  vix: number | null;
+  passed: number;
+  top: { symbol: string; smooth: number | null; mom12: number | null; price: number }[];
+}
+
+export async function loadSkynetPicks(week?: string): Promise<SkynetPicks | null> {
+  const db = createAdminClient();
+  let q = db.from("skynet_weeks").select("week_of, as_of, data").order("week_of", { ascending: false }).limit(1);
+  if (week) q = db.from("skynet_weeks").select("week_of, as_of, data").lte("week_of", week).order("week_of", { ascending: false }).limit(1);
+  const { data, error } = await q.maybeSingle();
+  if (error || !data) return null;
+  const d = data.data as { vix?: number | null; big?: string[]; top?: SkynetPicks["top"] };
+  return { week_of: data.week_of, as_of: data.as_of, vix: d.vix ?? null, passed: d.big?.length ?? 0, top: (d.top ?? []).slice(0, 15) };
+}

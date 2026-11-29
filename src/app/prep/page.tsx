@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { param } from "@/components/ui";
 import { RotationMap } from "@/components/prep/RotationMap";
 import { Sparkline } from "@/components/prep/Sparkline";
-import { loadPrep, type LogRow } from "@/lib/prep-db";
+import { loadPrep, type LogRow, loadSkynetPicks, type SkynetPicks } from "@/lib/prep-db";
 import type { CalendarItem, CandidateRow, Check, SundayReport, WatchLevel, WednesdayReport } from "@/lib/prep";
 import { dayLabel } from "@/lib/rules";
 
@@ -58,9 +58,53 @@ function weekRange(weekOf: string) {
   return `${dayLabel(weekOf)} to ${dayLabel(fri.toISOString().slice(0, 10))}`;
 }
 
+/** Skynet's picks: the week's top stocks by steady up weeks + 12-month momentum (what the Skynet bots trade). */
+function SkynetPicksCard({ p }: { p: SkynetPicks }) {
+  const pc = (n: number | null) => (n === null ? "—" : `${n >= 0 ? "+" : ""}${(n * 100).toFixed(0)}%`);
+  return (
+    <section id="skynet" className="card scroll-mt-4 space-y-2 border-accent/40">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-lg font-semibold tracking-tight">Skynet&apos;s picks this week</h2>
+        <span className="text-xs text-muted">
+          week of {dayLabel(p.week_of)} · closes through {dayLabel(p.as_of)} · {p.passed} stocks passed the $100M/day size test{p.vix !== null ? ` · VIX ${p.vix.toFixed(1)}` : ""}
+        </span>
+      </div>
+      <p className="max-w-3xl text-xs text-muted">
+        Stocks that climbed in many small, steady weeks over the past year (share of up weeks + 12-month return, skipping the last month). The top 10 are the share book; the top names, minus any
+        reporting earnings before Friday, get the weekly calls. No ETFs.
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-right text-sm tabular-nums">
+          <thead className="text-xs text-muted">
+            <tr className="border-b border-border">
+              <th className="py-1.5 text-left font-medium">#</th>
+              <th className="text-left font-medium">Stock</th>
+              <th className="font-medium">Up weeks (1y)</th>
+              <th className="font-medium">12-month momentum</th>
+              <th className="font-medium">Last close</th>
+            </tr>
+          </thead>
+          <tbody>
+            {p.top.map((t, i) => (
+              <tr key={t.symbol} className={`border-b border-border/60 ${i < 10 ? "" : "text-muted"}`}>
+                <td className="py-1 text-left text-muted">{i + 1}</td>
+                <td className="text-left font-medium">{t.symbol}</td>
+                <td>{t.smooth === null ? "—" : `${Math.round(t.smooth * 100)}%`}</td>
+                <td className={t.mom12 !== null && t.mom12 >= 0 ? "text-gain" : "text-loss"}>{pc(t.mom12)}</td>
+                <td>{t.price.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 export default async function PrepPage({ searchParams }: PageProps<"/prep">) {
   const sp = await searchParams;
   const { sunday, wednesday, weeks, log } = await loadPrep(param(sp, "week"));
+  const picks = await loadSkynetPicks(param(sp, "week") ?? undefined);
 
   if (!sunday) {
     return (
@@ -72,6 +116,7 @@ export default async function PrepPage({ searchParams }: PageProps<"/prep">) {
   }
   const r = sunday;
   const nav = [
+    picks && ["skynet", "Skynet's picks"],
     wednesday && ["midweek", "Midweek check"],
     ["read", "The read"],
     ["last-week", "Last week"],
@@ -99,6 +144,8 @@ export default async function PrepPage({ searchParams }: PageProps<"/prep">) {
           ))}
         </nav>
       </header>
+
+      {picks && <SkynetPicksCard p={picks} />}
 
       {wednesday && <Midweek w={wednesday} />}
 
