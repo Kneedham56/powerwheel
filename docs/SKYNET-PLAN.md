@@ -197,8 +197,8 @@ Each is worth a small data task before the levers that need it.
 ## Guardrails for sweeps and the loop
 
 A thousand runs means the best one is partly luck. To keep the search honest:
-- **Search on train** (2018–2023). **Confirm on validate** (2024–2025). **2026 is the final exam**: it runs only when Kyle says.
-- **Validate has been seen.** Every table since round 1 showed 2024–25, so it is training data now. The unseen data left: 2017 (used once, in round 9, as a dress rehearsal) and 2026.
+- **Search on train** (2018–2023). **Confirm on validate** (2024–2025). **2026 was the final exam**: it ran once on 2026-11-29 (local: `data/skynet/exam26/`, graded against `data/skynet/toolkit/PREREG-2026.md`).
+- **Validate has been seen.** Every table since round 1 showed 2024–25, so it is training data now. 2017 (round 9) and 2026 (Nov 29) have each been used once, so no unseen history is left: a rule tuned after seeing them is judged on live paper weeks, never on 2017 or 2026 again.
 - **Write predictions before a holdout run** (the round-9 pre-registration files in `data/skynet/toolkit/`): what is tested, the expected result, and what counts as a pass. A miss is reported, not explained away.
 - **Knock out the stars.** Rerun a finalist with every tool's top 3 profit names removed (`data/skynet/toolkit/univ-ko/`). Round 9: Lux and the wheels fell to SPY or below; Ashe held.
 - **Expect about a third.** The round-9 audit (`data/skynet/toolkit/audit/AUDIT.md`) found that our way of choosing a champion keeps only about a fifth of the winner's lead in years it didn't see, and that most of the wheels' return is market exposure. Plan on roughly a third of a backtested edge over QQQ.
