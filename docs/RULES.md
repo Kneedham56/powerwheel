@@ -1,6 +1,6 @@
 # PowerWheel rules
 
-**Version 2026.12.01** · the rules in force. They change often; every change gets a new version and a
+**Version 2026.12.01.1** · the rules in force. They change often; every change gets a new version and a
 line in the changelog at the bottom.
 
 This file is the plain-words half of the ruleset. The other half is [`src/lib/rules.ts`](../src/lib/rules.ts),
@@ -27,6 +27,10 @@ Margin is for bottoms, not for normal weeks (section 6).
 - **Satellite, about 30%:** large-cap edge names (AI, platforms), market cap of at least $20B. Only on red days and
   only at strikes you'd be fine owning.
 - **No new puts on small speculative names.** They can stay on the watchlist to be watched, not sold.
+  **One named exception: OUST**, Kyle's high-conviction name, where he has a swing pattern he trades well (one of his
+  best names in 2026, mostly from selling near the bottoms of its swings). Every other rule still applies: 12% per
+  ticker, the expiration-week close, one roll, the 10% backstop. It's one exception, not a category: adding another
+  name takes a rules change.
 - Idle cash sits in a T-bill fund and doubles as put collateral.
 - Target about **0.5% of the strike per week**. More than 2% a week means the market knows something: check why
   before selling it.
@@ -191,6 +195,9 @@ are a choice rather than a rule, the AI makes its own choice and the race shows 
 
 ## Changelog
 
+- **2026.12.01.1:** OUST is a named exception to "no new puts on small speculative names" (section 1), on Kyle's
+  call: a high-conviction name he trades with a known pattern. All other limits still apply to it. The Sunday picks
+  are unchanged (they still require $20B or more).
 - **2026.12.01:** from Kyle's review of all his 2026 trades. The puts themselves won about 83% of the time, but the
   average loss was about 6 times the average win, and assigned shares lost more than all the premium earned. The
   losses came from speculative small caps (their assigned shares lost more than twice the premium they paid) and from
