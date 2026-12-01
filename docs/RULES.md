@@ -1,6 +1,6 @@
 # PowerWheel rules
 
-**Version 2026.11.22** · the rules in force. They change often; every change gets a new version and a
+**Version 2026.12.01** · the rules in force. They change often; every change gets a new version and a
 line in the changelog at the bottom.
 
 This file is the plain-words half of the ruleset. The other half is [`src/lib/rules.ts`](../src/lib/rules.ts),
@@ -20,6 +20,7 @@ changelog line saying what changed and why.
 ## 1. The game
 
 Sell cash-secured puts for weekly premium. Stay mostly in cash; owning shares is a step in the wheel, not the goal.
+Margin is for bottoms, not for normal weeks (section 6).
 
 - **Core, about 70% of put collateral:** sector and theme funds that are Leading or Improving on the rotation map,
   or the large leaders inside those groups. Liquid weekly options only.
@@ -29,9 +30,11 @@ Sell cash-secured puts for weekly premium. Stay mostly in cash; owning shares is
 - Idle cash sits in a T-bill fund and doubles as put collateral.
 - Target about **0.5% of the strike per week**. More than 2% a week means the market knows something: check why
   before selling it.
-- **Kyle's goal: about 1% of account value per week** in net premium. It's a scorecard, not a rule: it never moves a
-  strike closer or exposure past section 6. At 0.5% of the strike and 1.0 to 1.2x exposure the rules earn about 0.5 to
-  0.6% a week. 1% takes rich premium (high-VIX weeks, about 0.9% of the strike at 1.1x), not more risk.
+- **Kyle's goal for 2027: about 0.7% of the strike per week on big, solid names**, up to about 1.5% in
+  high-confidence weeks. It's a scorecard, not a rule: it never moves a strike closer than section 5 or exposure past
+  section 6. High-confidence pay comes from rich premium (a red day, high IV on a leader), not from more risk. In 2026
+  his puts on large names earned about 0.9% a week after buybacks and losses; speculative names paid more per week
+  and lost money once their assignments were counted.
 
 ## 2. Reading the market
 
@@ -103,8 +106,11 @@ exactly when support breaks, because everyone's stops sit there too.
 
 ## 6. Sizing
 
-- **Assigned exposure** (shares held plus every short put's strike × 100) stays around 1.0 to 1.2 times account
-  value. Hard ceiling 1.5x.
+- **Assigned exposure** (shares held plus every short put's strike × 100) stays **about 1.0x account value in normal
+  markets**: premium, not borrowing. **Up to 1.5x only when the section 8 checklist is mostly true.** Margin is for
+  bottoms, and the bottom you're sure of is usually early (October 2026 was about two months early). Hard ceiling 1.5x.
+- **Over the ceiling:** no new puts in that account until it's back under. Covered calls on what it already holds are
+  fine, and the other account keeps selling puts within its own room.
 - At most about 12% of account value per ticker, and 25 to 30% per theme (a fund and the stocks inside it count as
   one theme; mega-cap tech and AI count as one).
 - Half size in earnings weeks.
@@ -117,12 +123,21 @@ exactly when support breaks, because everyone's stops sit there too.
 - **Buy back at 80%:** once 80% or more of the premium is captured, buy the put back and free the collateral. The
   last 20% isn't worth a week of risk.
 - **First close below the floor:** close or roll that put the same day. Don't wait for expiration.
-- **Rolls:** only for a net credit, down and out. Two rolls on one name, then close.
+- **Expiration week, below the strike:** a put that closes below its strike in its expiration week gets closed (or
+  its one roll) that day. Assignment is a choice made before Friday, never a default: only on a name that still
+  qualifies (section 3), and only if exposure after the assignment stays within section 6. In 2026, 65 of the 78
+  assigned puts had closed below the strike at least once before expiration day.
+- **Rolls:** only for a net credit, down and out. **One roll per trade, then close.** In 2026, rolled puts were still
+  assigned about twice as often as puts that weren't rolled, and the year's two worst trades were rolled puts.
 - **Assigned shares:** exit on a close-based stop (a close below the prior day's low after the bounce stalls, or a
   close below the floor), then sell puts lower if the setup is still good. Shares in a Downtrend two Sundays in a row
   get sold on the next green day.
-- **Legacy holdings:** shares bought before these rules existed (version 2026.11.16) are outside the stop and the
-  two-Sunday downtrend sale. They're held as a recovery plan, chosen as the names most likely to win back the margin
+- **Hard backstop: a close 10% under the cost sells the shares**, in any market, bottom or not. If the bottom call
+  was right, the shares rarely close 10% under; if they do, the call was early. Replaying every 2026 assignment, this
+  one rule would have cut the share losses by about a third, and selling the day after assignment by almost half
+  (the latter also gives up the winners, so it's the tool for names that no longer qualify).
+- **Legacy holdings:** shares bought before these rules existed (version 2026.11.16) are outside the stop, the 10%
+  backstop and the two-Sunday downtrend sale. They're held as a recovery plan, chosen as the names most likely to win back the margin
   over a couple of months, and they join the wheel or get sold once that plan is done. Everything assigned from here
   on follows the rules above: take the small loss.
 - **Covered calls:** only on stable names, at or above net cost, above the next resistance and outside the expected
@@ -169,11 +184,22 @@ are a choice rather than a rule, the AI makes its own choice and the race shows 
   stop starts 7 days after the assignment, so the shares get one week of covered calls. Otherwise a covered call at or
   above both the cost and one expected move over the price, when it pays 0.2% or more. Kyle mostly skips covered calls;
   the AI uses them so the race can show whether they help.
+- **Section 7's 2026.12.01 additions are Kyle's** (the expiration-week close, one roll, the 10% backstop). The AI
+  doesn't roll and keeps the floor stop above, so the race shows whether they help.
 
 ---
 
 ## Changelog
 
+- **2026.12.01:** from Kyle's review of all his 2026 trades. The puts themselves won about 83% of the time, but the
+  average loss was about 6 times the average win, and assigned shares lost more than all the premium earned. The
+  losses came from speculative small caps (their assigned shares lost more than twice the premium they paid) and from
+  a pile of assignments in October 2026, about two months before the bottom. Changes: exposure about 1.0x in normal
+  markets, up to 1.5x only when the section 8 checklist is mostly true, and no new puts in an account over the
+  ceiling (section 6); close a put that closes below its strike in its expiration week, so assignment is a choice;
+  one roll per trade instead of two; a hard 10% backstop on assigned shares (section 7); Kyle's 2027 goal of about
+  0.7% a week on big names (section 1). Adopted on Kyle's call; the stop and roll numbers come from replaying his own
+  2026 trades, not a backtest. Nothing in `rules.ts` changed but the version.
 - **2026.11.22:** from the race's week 3 review. The AI skips puts paying under 0.5% of the strike (was 0.25%):
   MRK and XLU puts at about 0.4% and 0.3% earned too little to cover an assignment. Fresh assignments get a week of covered
   calls before the AI's stop applies (MRK and MET were stopped out the day they were assigned). Kyle buys back at 80%
