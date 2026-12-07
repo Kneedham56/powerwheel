@@ -35,6 +35,7 @@ import {
   type Stage,
   type Tech,
 } from "./rules";
+import { factSheet, levelsToQuote, type FactCheck, type FactSheet } from "./prep-check";
 
 // ---------------------------------------------------------------------------
 // fixed parts of the report
@@ -121,6 +122,13 @@ export interface SundayNarrative {
   gauges: { id: string; status: "green" | "yellow" | "red"; reading: string; flip: string; good_level: number | null; bad_level: number | null }[];
   plain_read: { favors: string; avoid: string; watchlist: string };
   watch_levels: { label: string; symbol: string; level: number; good_when: "above" | "below"; why: string }[];
+  /** The "in a hurry" block at the top of /prep (optional: older reports don't have it, the builder fills gaps). */
+  brief?: {
+    plan?: string[]; // 2 to 3 short bullets: what to do this week
+    avoid?: string[]; // 2 to 3 short bullets
+    danger?: string[]; // 3 or 4 watch-level labels, the lines that would change the plan
+    new?: string; // one sentence: the one thing that's new this week
+  };
 }
 
 export interface CalendarItem {
@@ -272,6 +280,23 @@ export interface WatchLevel {
   ok: boolean | null; // on the good side right now
 }
 
+/** The 30-second version, built from the narrative's brief plus the data (rotation, picks, levels, calendar). */
+export interface Brief {
+  headline: string;
+  plan: string[];
+  avoid: string[];
+  new: string | null;
+  leading: string[]; // rotation groups, strongest 4-week momentum first
+  improving: string[];
+  lagging: string[];
+  picks: { symbol: string; strike: number; expiry: string; mid: number; premium_weekly: number; cushion: number; theme: string }[];
+  sizing: string[]; // from the rules: exposure and earnings sizing
+  never_sell: string[];
+  danger: (WatchLevel & { gap: number | null })[]; // gap: how far the last close is from the line (+ = on the good side)
+  dates: { date: string; time: string; title: string; kind: CalendarItem["kind"] }[];
+  changes: { name: string; from: Quadrant; to: Quadrant }[];
+}
+
 export interface SundayReport {
   kind: "sunday";
   week_of: string;
@@ -289,6 +314,10 @@ export interface SundayReport {
   tech_bottom: Check[];
   watch_levels: WatchLevel[];
   calendar: CalendarItem[];
+  // added 2026-12-07 (older reports don't have them)
+  facts?: FactSheet; // the market numbers the narrative may quote
+  brief?: Brief;
+  fact_check?: FactCheck; // set by scripts/prep.ts when the report is saved
 }
 
 export interface WednesdayReport {
@@ -351,7 +380,11 @@ function techBottom(bars: Record<string, Bar[]>, rotation: RotationRow[]): Check
   const T = RULES.techBottom;
   const f = (n: number | null | undefined) => (n === null || n === undefined ? "—" : n.toFixed(2));
   return [
-    { label: `SMH holds above ${T.smhLow}`, detail: `Lowest low in 20 sessions: ${f(smhLow)}`, pass: smhLow !== null && smhLow > T.smhLow },
+    {
+      label: `SMH holds above ${T.smhLow}`,
+      detail: smhLow !== null && smhLow <= T.smhLow ? `Broke under it: lowest low in 20 sessions ${f(smhLow)}` : `Lowest low in 20 sessions: ${f(smhLow)}`,
+      pass: smhLow !== null && smhLow > T.smhLow,
+    },
     { label: "SMH above its 50-day", detail: `SMH ${f(smh?.last)} vs 50-day ${f(smh?.sma50)}`, pass: !!smh && smh.vs50 !== null && smh.vs50 > 0 },
     { label: `Junk bonds (HYG) above ${T.hygAbove}`, detail: `HYG ${f(hyg?.last)}`, pass: !!hyg && hyg.last > T.hygAbove },
     { label: `Long bonds (TLT) above ${T.tltAbove}`, detail: `TLT ${f(tlt?.last)}`, pass: !!tlt && tlt.last > T.tltAbove },
@@ -372,8 +405,27 @@ function defaultLevels(bars: Record<string, Bar[]>): SundayNarrative["watch_leve
     if (t?.sma200) out.push({ label: `${s} 200-day average`, symbol: s, level: round2(t.sma200), good_when: "above", why: "The long-term trend line." });
     if (t?.sma50) out.push({ label: `${s} 50-day average`, symbol: s, level: round2(t.sma50), good_when: "above", why: "The medium-term trend line." });
   }
-  out.push({ label: "SMH early-November low", symbol: "SMH", level: RULES.techBottom.smhLow, good_when: "above", why: "A higher low above it is the first sign of a tech bottom." });
+  const smh = bars.SMH ? techAt(bars.SMH) : null;
+  const broken = !!smh?.floor && smh.floor <= RULES.techBottom.smhLow;
+  out.push(
+    broken
+      ? { label: "SMH early-November low (broken, win back)", symbol: "SMH", level: RULES.techBottom.smhLow, good_when: "above", why: "SMH broke under it. Back above it is the first step of a tech bottom (rules section 8)." }
+      : { label: "SMH early-November low", symbol: "SMH", level: RULES.techBottom.smhLow, good_when: "above", why: "A higher low above it is the first sign of a tech bottom." },
+  );
   return out;
+}
+
+/** The defaults plus the narrative's levels; a default within 0.5% of a narrative level for the same symbol is dropped (one line, one number). */
+function mergeLevels(defaults: SundayNarrative["watch_levels"], own: SundayNarrative["watch_levels"]) {
+  const close = (a: { symbol: string; level: number }, b: { symbol: string; level: number }) => a.symbol === b.symbol && Math.abs(a.level - b.level) / b.level <= 0.005;
+  const out: SundayNarrative["watch_levels"] = [];
+  for (const l of own) if (!out.some((x) => close(x, l))) out.push(l);
+  return [...defaults.filter((d) => !own.some((l) => close(l, d))), ...out];
+}
+
+function lastClose(bars: Record<string, Bar[]>, vix: Bar[], symbol: string) {
+  const b = symbol === "VIX" ? vix : bars[symbol];
+  return b?.length ? b[b.length - 1].close : null;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -588,13 +640,15 @@ export function buildSunday(inp: SundayInputs): SundayReport {
     if (q) baseline = { symbol: "SPY", last: spy.last, expiry: q.expiry, strike: q.strike, mid: midOf(q)!, premium_weekly: weeklyPremium(q, inp.runDate)! };
   }
 
-  const levels = [...defaultLevels(bars), ...(inp.narrative.watch_levels ?? [])];
+  const levels = mergeLevels(defaultLevels(bars), inp.narrative.watch_levels ?? []);
   const watch_levels: WatchLevel[] = levels.map((l) => {
-    const last = bars[l.symbol]?.length ? bars[l.symbol][bars[l.symbol].length - 1].close : null;
+    const last = lastClose(bars, inp.vix, l.symbol);
     return { ...l, last, ok: levelStatus(l, last) };
   });
 
   const calendar = [...(inp.narrative.calendar ?? [])].sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1));
+  const tech_bottom = techBottom(bars, rotation);
+  const facts = factSheet(bars, inp.vix, [...new Set(watch_levels.map((l) => l.symbol))]);
 
   return {
     kind: "sunday",
@@ -610,9 +664,47 @@ export function buildSunday(inp: SundayInputs): SundayReport {
     candidates,
     picks,
     baseline,
-    tech_bottom: techBottom(bars, rotation),
+    tech_bottom,
     watch_levels,
     calendar,
+    facts,
+    brief: buildBrief({ narrative: inp.narrative, rotation, picks, candidates, tech_bottom, watch_levels, calendar, expiry }),
+  };
+}
+
+type BriefInputs = { [K in "narrative" | "rotation" | "picks" | "candidates" | "tech_bottom" | "watch_levels" | "calendar" | "expiry"]: SundayReport[K] };
+
+/** The 30-second version: the narrative's brief where it has one, the data for the rest. */
+export function buildBrief(r: BriefInputs): Brief {
+  const n = r.narrative;
+  const b = n.brief ?? {};
+  const byMomentum = (q: Quadrant) => r.rotation.filter((x) => x.quadrant === q).sort((a, c) => c.momentum - a.momentum).map((x) => x.name);
+  const passing = r.tech_bottom.filter((c) => c.pass).length;
+  const sizing = [
+    passing * 2 > r.tech_bottom.length
+      ? `Tech-bottom checklist ${passing} of ${r.tech_bottom.length}: mostly true, so exposure may go up to 1.5x (rules 6 and 8).`
+      : `Tech-bottom checklist ${passing} of ${r.tech_bottom.length}: keep exposure about 1.0x; tech rallies are bounces to sell premium into (rules 6 and 8).`,
+  ];
+  const reporting = r.candidates.filter((c) => c.source === "Watchlist" && c.put_call.startsWith("Earnings"));
+  if (reporting.length) sizing.push(`Half size on names that report before Friday (rule 6): ${reporting.map((c) => `${c.symbol} (${c.put_call.replace(/^Earnings /, "")})`).join(", ")}.`);
+  const labels = (b.danger ?? []).map((x) => x.toLowerCase());
+  const own = new Set((n.watch_levels ?? []).map((l) => l.label));
+  const chosen = labels.length ? r.watch_levels.filter((l) => labels.includes(l.label.toLowerCase())) : r.watch_levels.filter((l) => own.has(l.label)).slice(0, 4);
+  const firstSentence = (t: string) => (t.match(/^.*?[.!?](?:\s|$)/)?.[0] ?? t).trim();
+  return {
+    headline: n.headline,
+    plan: b.plan?.length ? b.plan : n.plain_read.favors ? [firstSentence(n.plain_read.favors)] : [],
+    avoid: b.avoid?.length ? b.avoid : n.plain_read.avoid ? [firstSentence(n.plain_read.avoid)] : [],
+    new: b.new ?? null,
+    leading: byMomentum("Leading"),
+    improving: byMomentum("Improving"),
+    lagging: byMomentum("Lagging"),
+    picks: r.picks.map((p) => ({ symbol: p.symbol, strike: p.strike, expiry: p.expiry, mid: p.mid, premium_weekly: p.premium_weekly, cushion: p.cushion, theme: p.theme })),
+    sizing,
+    never_sell: r.candidates.filter((c) => c.source === "Watchlist" && c.pref === 10).map((c) => c.symbol),
+    danger: chosen.map((l) => ({ ...l, gap: l.last === null ? null : (l.good_when === "above" ? l.last / l.level : l.level / l.last) - 1 })),
+    dates: r.calendar.filter((c) => c.importance === "high" || (c.watchlist && c.kind === "earnings")).map((c) => ({ date: c.date, time: c.time, title: c.title, kind: c.kind })),
+    changes: r.rotation.filter((x) => x.quadrant_week_ago && x.quadrant_week_ago !== x.quadrant).map((x) => ({ name: x.name, from: x.quadrant_week_ago!, to: x.quadrant })),
   };
 }
 
@@ -664,6 +756,12 @@ export function sundayContext(r: SundayReport) {
     watchlist_never_sell: wl.filter((c) => c.pref === 10).map((c) => c.symbol),
     picks: r.picks.map((p) => `${p.rank}. ${p.symbol} ${p.strike}p ${p.expiry} @ ${p.mid.toFixed(3)} (${pctStr(p.premium_weekly, 2)}/wk, score ${p.score})`),
     tech_bottom: r.tech_bottom.map((c) => `${c.pass ? "✓" : "✗"} ${c.label}: ${c.detail}`),
+    // quote these exactly: the fact-check matches every number in the prose against them
+    levels_to_quote: r.facts ? levelsToQuote(r.facts) : {},
+    lines_already_in_report: r.watch_levels.map((l) => `${l.symbol} ${l.level} (${l.label}, good ${l.good_when})`),
+    rules_lines: [`SMH ${RULES.techBottom.smhLow}`, `HYG ${RULES.techBottom.hygAbove}`, `TLT ${RULES.techBottom.tltAbove}`],
+    pick_groups: [...new Set(r.picks.map((p) => r.candidates.find((c) => c.symbol === p.symbol)?.group).filter(Boolean).map((g) => FUNDS[g!]?.name ?? g))],
+    reporting_before_friday: r.candidates.filter((c) => c.source === "Watchlist" && c.put_call.startsWith("Earnings")).map((c) => `${c.symbol}: ${c.put_call}`),
   };
 }
 

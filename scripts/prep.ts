@@ -8,7 +8,9 @@
  *   npm run prep -- symbols --watchlist wl.json --scan <universe.json>   # what to fetch daily bars for
  *   npm run prep -- quote-plan <manifest.json>            # which puts to quote, at which expiry and strikes
  *   npm run prep -- context <manifest.json>               # facts to write the narrative from
- *   npm run prep -- build <manifest.json> [--dry-run]     # settle last week's picks, save the report, log picks
+ *   npm run prep -- build <manifest.json> [--dry-run]     # fact-check, settle last week's picks, save the report, log picks
+ *   npm run prep -- review-pack <manifest.json>           # what the reviewer reads (docs/PREP-FACTCHECK.md)
+ *   npm run prep -- check [--week YYYY-MM-DD]             # fact-check a saved report from its stored facts
  *
  *   npm run prep -- wed-symbols                           # what to fetch for the Wednesday check
  *   npm run prep -- wed-context <manifest.json>
@@ -39,6 +41,7 @@ import {
   type WednesdayNarrative,
 } from "../src/lib/prep";
 import { FUNDS, RULES, RULES_VERSION, type Bar } from "../src/lib/rules";
+import { FRED_SERIES, crossCheck, errorsOf, factCheck, parseFredCsv, warningsOf, type CrossSource, type FactCheck, type FactIssue } from "../src/lib/prep-check";
 import { num, parseBars, parseOptions, readAnswer, type Any } from "./answers";
 
 // ---------------------------------------------------------------------------
@@ -109,6 +112,8 @@ interface Manifest {
   earnings?: string[];
   options?: string[];
   narrative?: string;
+  /** the reviewer's verdict (docs/PREP-FACTCHECK.md), saved with the fact-check */
+  review?: string;
 }
 
 function loadManifest(path: string) {
@@ -143,6 +148,109 @@ function sundayInputs(path: string, withNarrative: boolean) {
     quotes: parseOptions(list(m.options)),
     narrative: withNarrative && m.narrative && existsSync(at(m.narrative)) ? (JSON.parse(readFileSync(at(m.narrative), "utf8")) as SundayNarrative) : emptyNarrative(),
   };
+}
+
+// ---------------------------------------------------------------------------
+// fact-check (docs/PREP-FACTCHECK.md)
+// ---------------------------------------------------------------------------
+
+/** FRED series for the second-source check. Skipped quietly when there's no network. */
+async function fredSources(): Promise<CrossSource[]> {
+  const from = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+  const out: CrossSource[] = [];
+  for (const s of FRED_SERIES) {
+    try {
+      const res = await fetch(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${s.id}&cosd=${from}`, { signal: AbortSignal.timeout(15000) });
+      if (!res.ok) continue;
+      const rows = parseFredCsv(await res.text());
+      if (rows.length) out.push({ source: `FRED ${s.id}`, symbol: s.symbol, kind: s.kind, rows });
+    } catch {
+      // no network: the check records that it was skipped
+    }
+  }
+  return out;
+}
+
+function stageCounts(r: SundayReport) {
+  const wl = r.candidates.filter((c) => c.source === "Watchlist");
+  const stages: Record<string, number> = {};
+  for (const c of wl) stages[c.stage] = (stages[c.stage] ?? 0) + 1;
+  return { watchlistSize: wl.length, stageCounts: stages };
+}
+
+async function runFactCheck(report: SundayReport, bars: Record<string, Bar[]>, vix: Bar[], review: FactCheck["review"]): Promise<FactCheck> {
+  const fc = factCheck(report, report.facts ?? {}, stageCounts(report));
+  fc.cross = crossCheck(bars, vix, await fredSources());
+  for (const c of fc.cross)
+    if (c.compared && !c.ok)
+      fc.issues.push({ level: "error", kind: "cross", where: "second source", text: `${c.symbol} vs ${c.source}`, note: `Off by up to ${((c.worst ?? 0) * 100).toFixed(2)}% over ${c.compared} days: check the bars.` });
+  if (!fc.cross.some((c) => c.compared)) fc.issues.push({ level: "info", kind: "cross", where: "second source", text: "FRED", note: "Skipped: FRED couldn't be reached or had no matching days." });
+  fc.review = review;
+  return fc;
+}
+
+function printIssues(fc: FactCheck, withInfo = false) {
+  const errs = errorsOf(fc);
+  const warns = warningsOf(fc);
+  console.log(`fact-check: ${fc.checked} numbers, ${fc.matched} found in the data, ${fc.outside} from outside it; ${errs.length} errors, ${warns.length} warnings`);
+  const line = (i: FactIssue) => console.log(`  [${i.level}] ${i.where}: ${i.text} → ${i.note}`);
+  errs.forEach(line);
+  warns.forEach(line);
+  if (withInfo) fc.issues.filter((i) => i.level === "info").forEach(line);
+  for (const c of fc.cross) console.log(`  second source ${c.source} vs ${c.symbol}: ${c.compared ? `${c.compared} days, worst ${((c.worst ?? 0) * 100).toFixed(2)}% ${c.ok ? "ok" : "OFF"}` : "no matching days"}`);
+  if (fc.review) console.log(`  review: ${fc.review.verdict}. ${fc.review.summary}`);
+}
+
+function readReview(path: string | undefined): FactCheck["review"] {
+  if (!path || !existsSync(path)) return null;
+  const v = JSON.parse(readFileSync(path, "utf8"));
+  return { verdict: String(v.verdict ?? ""), summary: String(v.summary ?? ""), fixed: v.fixed ?? [], open: v.open ?? [] };
+}
+
+/** What the reviewer reads: the story, the plan, the levels and the picks, plus the fact-check, in one compact file. */
+async function cmdReviewPack(path: string) {
+  const inp = sundayInputs(path, true);
+  const r = buildSunday(inp);
+  const fc = await runFactCheck(r, inp.bars, inp.vix, null);
+  const n = r.narrative;
+  console.log(
+    JSON.stringify(
+      {
+        week_of: r.week_of,
+        as_of: r.as_of,
+        headline: n.headline,
+        in_a_hurry: r.brief,
+        base_case: n.this_week.base_case,
+        scenarios: n.this_week.scenarios,
+        last_week: n.last_week,
+        gauges: r.gauges.map((g) => `${g.name} (${g.series}) ${g.status} at ${g.latest}: ${g.reading} ${g.flip}`),
+        plain_read: n.plain_read,
+        levels: r.watch_levels.map((l) => `${l.label}: ${l.symbol} ${l.last} vs ${l.level} (good ${l.good_when}) → ${l.ok ? "holding" : "broken"}`),
+        tech_bottom: r.tech_bottom.map((c) => `${c.pass ? "✓" : "✗"} ${c.label}: ${c.detail}`),
+        rotation: { leading: r.brief?.leading, improving: r.brief?.improving, lagging: r.brief?.lagging, changes: r.brief?.changes },
+        picks: r.picks.map((p) => `${p.rank}. ${p.symbol} ${p.strike}p ${p.expiry} @ ${p.mid.toFixed(2)} (${(p.premium_weekly * 100).toFixed(2)}%/wk, cushion ${(p.cushion * 100).toFixed(1)}%, ${p.theme}): ${p.reason}`),
+        calendar: r.calendar.map((c) => `${c.date} ${c.time} ${c.title} (${c.importance})`),
+        fact_check: { errors: errorsOf(fc), warnings: warningsOf(fc), outside_claims: fc.issues.filter((i) => i.kind === "number" && i.level === "info").map((i) => `${i.where}: ${i.text}`) },
+      },
+      null,
+      2,
+    ),
+  );
+}
+
+/** Fact-checks a saved report against the facts stored with it (no bars needed). */
+async function cmdCheckSaved(args: string[]) {
+  const week = opt(args, "--week");
+  const client = createAdminClient();
+  let q = client.from("prep_reports").select("data").eq("kind", "sunday");
+  q = week ? q.eq("week_of", week) : q.order("week_of", { ascending: false }).limit(1);
+  const { data, error } = await q.single();
+  if (error) throw new Error(error.message);
+  const r = data.data as SundayReport;
+  if (!r.facts) throw new Error(`the ${r.week_of} report was built before the fact-check and has no stored facts`);
+  const fc = factCheck(r, r.facts, stageCounts(r));
+  console.log(`report for the week of ${r.week_of}, data through ${r.as_of}`);
+  printIssues(fc, true);
 }
 
 function checkNarrative(n: SundayNarrative) {
@@ -219,17 +327,22 @@ async function cmdContext(path: string) {
   console.log(JSON.stringify({ ...sundayContext(r), last_week_picks: last }, null, 2));
 }
 
-async function cmdBuild(path: string, dryRun: boolean) {
+async function cmdBuild(path: string, dryRun: boolean, force: boolean) {
   const inp = sundayInputs(path, true);
   checkNarrative(inp.narrative);
   const report = buildSunday(inp);
+  const { m, at } = loadManifest(path);
+  report.fact_check = await runFactCheck(report, inp.bars, inp.vix, readReview(m.review ? at(m.review) : undefined));
+  printIssues(report.fact_check);
+  const errs = errorsOf(report.fact_check).length;
+  if (errs && !dryRun && !force) throw new Error(`${errs} fact-check errors: fix the narrative and build again (or --force to save with them shown on the page)`);
   const settled = await settleOpenPicks(inp.bars, dryRun);
   console.log(`rules ${RULES_VERSION} · week of ${report.week_of} · data through ${report.as_of} · expiry ${report.expiry}`);
   console.log(`${report.candidates.length} names ranked, ${report.picks.length} picks${report.baseline ? " + SPY baseline" : ""}`);
   for (const p of report.picks) console.log(`  ${p.rank}. ${p.symbol} ${p.strike}p ${p.expiry} mid ${p.mid.toFixed(3)} (${(p.premium_weekly * 100).toFixed(2)}%/wk) score ${p.score}`);
   console.log(`settled ${settled} logged picks from earlier weeks`);
   if (dryRun) {
-    console.log("dry run: nothing saved");
+    console.log(errs ? `dry run: nothing saved; fix the ${errs} fact-check errors before saving` : "dry run: nothing saved");
     return;
   }
   const client = createAdminClient();
@@ -384,7 +497,11 @@ async function main() {
     case "context":
       return cmdContext(need());
     case "build":
-      return cmdBuild(need(), dry);
+      return cmdBuild(need(), dry, rest.includes("--force"));
+    case "review-pack":
+      return cmdReviewPack(need());
+    case "check":
+      return cmdCheckSaved(rest);
     case "wed-symbols":
       return cmdWedSymbols();
     case "wed-context":

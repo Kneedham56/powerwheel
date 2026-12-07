@@ -2,10 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { param } from "@/components/ui";
-import { RotationMap } from "@/components/prep/RotationMap";
 import { Sparkline } from "@/components/prep/Sparkline";
 import { loadPrep, type LogRow, loadSkynetPicks, type SkynetPicks } from "@/lib/prep-db";
-import type { CalendarItem, CandidateRow, Check, SundayReport, WatchLevel, WednesdayReport } from "@/lib/prep";
+import { buildBrief, type Brief, type CalendarItem, type CandidateRow, type Check, type SundayReport, type WatchLevel, type WednesdayReport } from "@/lib/prep";
+import { errorsOf, warningsOf, type FactCheck } from "@/lib/prep-check";
 import { dayLabel } from "@/lib/rules";
 
 // Public page: market and watchlist data only (see proxy.ts). Nothing here may describe an account.
@@ -38,6 +38,19 @@ const callCls = (p: number) => (p <= 2 ? "bg-gain/15 text-gain" : p === 3 ? "bg-
 
 function Pill({ children, cls }: { children: ReactNode; cls?: string }) {
   return <span className={`pill whitespace-nowrap ${cls ?? "bg-foreground/10 text-muted"}`}>{children}</span>;
+}
+
+/** Detail that stays out of the way until asked for. */
+function More({ label, children, open }: { label: string; children: ReactNode; open?: boolean }) {
+  return (
+    <details className="group" open={open}>
+      <summary className="cursor-pointer list-none text-sm text-accent hover:underline">
+        <span className="group-open:hidden">▸ {label}</span>
+        <span className="hidden group-open:inline">▾ Hide</span>
+      </summary>
+      <div className="mt-3 space-y-4">{children}</div>
+    </details>
+  );
 }
 
 function Section({ id, title, note, children }: { id: string; title: string; note?: ReactNode; children: ReactNode }) {
@@ -115,24 +128,25 @@ export default async function PrepPage({ searchParams }: PageProps<"/prep">) {
     );
   }
   const r = sunday;
+  const brief = r.brief ?? buildBrief(r);
   const nav = [
-    picks && ["skynet", "Skynet's picks"],
+    ["hurry", "In a hurry"],
     wednesday && ["midweek", "Midweek check"],
-    ["read", "The read"],
-    ["last-week", "Last week"],
-    ["this-week", "This week"],
     ["picks", "Top picks"],
+    ["this-week", "This week"],
     ["weather", "Market weather"],
+    ["last-week", "Last week"],
     ["rotation", "Rotation"],
-    ["watchlist", "Watchlist + picks"],
+    ["watchlist", "Watchlist"],
+    picks && ["skynet", "Skynet's picks"],
     ["scoreboard", "Scoreboard"],
+    ["fact-check", "Fact-check"],
   ].filter(Boolean) as [string, string][];
 
   return (
     <div className="space-y-10">
       <header className="space-y-3">
         <div className="text-xs font-medium uppercase tracking-wide text-muted">Week of {weekRange(r.week_of)}</div>
-        <h1 className="max-w-4xl text-2xl font-semibold tracking-tight">{r.narrative.headline}</h1>
         <p className="text-xs text-muted">
           Prices through the {dayLabel(r.as_of)} close · built {dayLabel(r.run_date)} · rules {r.rules_version} · puts expire {dayLabel(r.expiry)}
         </p>
@@ -145,25 +159,19 @@ export default async function PrepPage({ searchParams }: PageProps<"/prep">) {
         </nav>
       </header>
 
-      {picks && <SkynetPicksCard p={picks} />}
+      <Hurry b={brief} w={wednesday} />
 
       {wednesday && <Midweek w={wednesday} />}
 
-      <Section id="read" title="The read">
-        <div className="card grid gap-3 text-sm md:grid-cols-3">
-          <ReadRow label="Favors" tone="text-gain" text={r.narrative.plain_read.favors} />
-          <ReadRow label="Avoid" tone="text-loss" text={r.narrative.plain_read.avoid} />
-          <ReadRow label="The watchlist" tone="text-muted" text={r.narrative.plain_read.watchlist} />
-        </div>
-      </Section>
-
-      <LastWeek r={r} log={log} />
-      <ThisWeek r={r} />
       <Picks r={r} />
+      <ThisWeek r={r} showRead={!!r.narrative.brief} />
       <Weather r={r} />
-      <Rotation r={r} />
-      <Watchlist rows={r.candidates} />
+      <LastWeek r={r} log={log} />
+      <Rotation r={r} b={brief} />
+      <Watchlist rows={r.candidates} read={r.narrative.plain_read.watchlist} />
+      {picks && <SkynetPicksCard p={picks} />}
       <Scoreboard log={log} />
+      <FactCheckPanel fc={r.fact_check ?? null} />
 
       {weeks.length > 1 && (
         <section className="space-y-2">
@@ -189,6 +197,148 @@ export default async function PrepPage({ searchParams }: PageProps<"/prep">) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// In a hurry: the 30-second version
+
+function Hurry({ b, w }: { b: Brief; w: WednesdayReport | null }) {
+  // on a midweek check, the danger levels show Tuesday's close
+  const wed = new Map((w?.watch_levels ?? []).map((l) => [l.label, l]));
+  const danger = b.danger.map((l) => {
+    const x = wed.get(l.label);
+    if (!x || x.last === null) return l;
+    return { ...l, last: x.last, ok: x.ok, gap: (l.good_when === "above" ? x.last / l.level : l.level / x.last) - 1 };
+  });
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+  const strongest = b.leading.slice(0, 6);
+  return (
+    <section id="hurry" className="card scroll-mt-4 space-y-5 border-accent/50">
+      <div>
+        <div className="mb-1 text-xs font-medium uppercase tracking-wide text-accent">In a hurry</div>
+        <h1 className="max-w-4xl text-xl font-semibold leading-snug tracking-tight sm:text-2xl">{b.headline}</h1>
+        {b.new && (
+          <p className="mt-2 max-w-3xl text-sm">
+            <span className="font-medium">New this week: </span>
+            {b.new}
+          </p>
+        )}
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <div className="space-y-4 text-sm">
+          <div>
+            <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-gain">Do this week</h3>
+            <ul className="list-disc space-y-1 pl-5">
+              {b.plan.map((t, i) => (
+                <li key={i}>{t}</li>
+              ))}
+              {b.sizing.map((t, i) => (
+                <li key={`s${i}`}>{t}</li>
+              ))}
+            </ul>
+            {b.picks.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {b.picks.map((p) => (
+                  <a key={p.symbol} href="#picks" className="rounded-md border border-border px-2 py-1 text-xs tabular-nums hover:border-accent">
+                    <span className="font-semibold">{p.symbol}</span> {px(p.strike)}p · {pctU(p.premium_weekly, 2)}/wk · {pctU(p.cushion)} cushion
+                  </a>
+                ))}
+              </div>
+            )}
+            {(strongest.length > 0 || b.improving.length > 0) && (
+              <p className="mt-2 text-xs text-muted">
+                {strongest.length > 0 && (
+                  <>
+                    Strongest groups: {strongest.join(", ")}
+                    {b.leading.length > strongest.length ? ` (+${b.leading.length - strongest.length} more leading)` : ""}.{" "}
+                  </>
+                )}
+                {b.improving.length > 0 && <>Turning up: {b.improving.join(", ")}.</>}
+              </p>
+            )}
+          </div>
+          <div>
+            <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-loss">Avoid</h3>
+            <ul className="list-disc space-y-1 pl-5">
+              {b.avoid.map((t, i) => (
+                <li key={i}>{t}</li>
+              ))}
+              {b.never_sell.length > 0 && <li>No puts on {b.never_sell.join(", ")}: below the 200-day on the lower band.</li>}
+            </ul>
+            {b.lagging.length > 0 && <p className="mt-2 text-xs text-muted">Lagging: {b.lagging.join(", ")}.</p>}
+          </div>
+        </div>
+
+        <div className="space-y-4 text-sm">
+          {danger.length > 0 && (
+            <div>
+              <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-amber-600 dark:text-amber-400">
+                Danger levels{w ? ` · ${dayLabel(w.as_of)} close` : ""}
+              </h3>
+              <table className="w-full tabular-nums">
+                <tbody>
+                  {danger.map((l) => {
+                    const near = l.ok && l.gap !== null && l.gap < 0.015;
+                    return (
+                      <tr key={l.label} className="border-b border-border last:border-0" title={l.why}>
+                        <td className="py-1.5 pr-2">
+                          {l.label}
+                          <div className="text-xs text-muted">
+                            {l.symbol} {l.good_when === "above" ? "must hold above" : "must stay under"} {px(l.level)}
+                          </div>
+                        </td>
+                        <td className="py-1.5 text-right">
+                          {px(l.last)}
+                          <div className="text-xs text-muted">{l.gap === null ? "" : `${pctU(Math.abs(l.gap))} ${l.gap >= 0 ? "to spare" : "past it"}`}</div>
+                        </td>
+                        <td className="py-1.5 pl-2 text-right">
+                          {l.ok === null ? (
+                            <Pill>no price</Pill>
+                          ) : (
+                            <Pill cls={!l.ok ? "bg-loss/15 text-loss" : near ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : "bg-gain/15 text-gain"}>
+                              {!l.ok ? "broken" : near ? "close" : "holding"}
+                            </Pill>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {b.dates.length > 0 && (
+            <div>
+              <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted">Key dates</h3>
+              <ul className="space-y-1">
+                {b.dates.map((d, i) => (
+                  <li key={i} className={`flex gap-2 ${d.date < today ? "text-muted line-through" : ""}`}>
+                    <span className="w-36 shrink-0 whitespace-nowrap text-xs tabular-nums text-muted">
+                      {dayLabel(d.date)} {d.time}
+                    </span>
+                    <span>{d.title}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {b.changes.length > 0 && (
+            <div>
+              <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted">Moved on the rotation map</h3>
+              <div className="flex flex-wrap gap-1.5">
+                {b.changes.map((c) => (
+                  <Pill key={c.name} cls={QUAD_CLS[c.to]}>
+                    {c.name} → {c.to}
+                  </Pill>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function ReadRow({ label, tone, text }: { label: string; tone: string; text: string }) {
   return (
     <div>
@@ -211,6 +361,7 @@ function Midweek({ w }: { w: WednesdayReport }) {
           <ReadRow label="Into Friday" tone="text-muted" text={w.narrative.outlook} />
         </div>
       </div>
+      <More label="Levels, picks and moves since Sunday">
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="card">
           <h3 className="mb-2 text-sm font-medium">Levels we&apos;re watching</h3>
@@ -280,6 +431,7 @@ function Midweek({ w }: { w: WednesdayReport }) {
           <Calendar items={w.calendar} />
         </div>
       )}
+      </More>
     </Section>
   );
 }
@@ -287,7 +439,6 @@ function Midweek({ w }: { w: WednesdayReport }) {
 // ---------------------------------------------------------------------------
 
 function LastWeek({ r, log }: { r: SundayReport; log: LogRow[] }) {
-  const changed = r.rotation.filter((x) => x.quadrant_week_ago && x.quadrant_week_ago !== x.quadrant);
   const prevWeek = new Date(`${r.week_of}T12:00:00Z`);
   prevWeek.setUTCDate(prevWeek.getUTCDate() - 7);
   const lastPicks = log.filter((l) => l.week_of === prevWeek.toISOString().slice(0, 10));
@@ -305,6 +456,7 @@ function LastWeek({ r, log }: { r: SundayReport; log: LogRow[] }) {
           </ul>
         )}
       </div>
+      <More label="Index moves and last week's picks">
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="card overflow-x-auto">
           <table className="w-full text-sm tabular-nums">
@@ -334,29 +486,16 @@ function LastWeek({ r, log }: { r: SundayReport; log: LogRow[] }) {
             </tbody>
           </table>
         </div>
-        <div className="space-y-4">
+        {lastPicks.length > 0 ? (
           <div className="card text-sm">
-            <h3 className="mb-2 text-sm font-medium">Rotation changes this week</h3>
-            {changed.length ? (
-              <div className="flex flex-wrap gap-1.5">
-                {changed.map((c) => (
-                  <Pill key={c.symbol} cls={QUAD_CLS[c.quadrant]}>
-                    {c.name}: {c.quadrant_week_ago} → {c.quadrant}
-                  </Pill>
-                ))}
-              </div>
-            ) : (
-              <p className="text-muted">No fund changed quadrant.</p>
-            )}
+            <h3 className="mb-2 text-sm font-medium">How last week&apos;s picks did</h3>
+            <PickResults rows={lastPicks} />
           </div>
-          {lastPicks.length > 0 && (
-            <div className="card text-sm">
-              <h3 className="mb-2 text-sm font-medium">How last week&apos;s picks did</h3>
-              <PickResults rows={lastPicks} />
-            </div>
-          )}
-        </div>
+        ) : (
+          <div className="card text-sm text-muted">No logged picks from last week.</div>
+        )}
       </div>
+      </More>
     </Section>
   );
 }
@@ -382,7 +521,7 @@ function PickResults({ rows }: { rows: LogRow[] }) {
 
 // ---------------------------------------------------------------------------
 
-function ThisWeek({ r }: { r: SundayReport }) {
+function ThisWeek({ r, showRead }: { r: SundayReport; showRead: boolean }) {
   const tw = r.narrative.this_week;
   const like: Record<string, string> = { likely: "bg-accent/15 text-accent", possible: "bg-foreground/10 text-muted", "less likely": "bg-foreground/10 text-muted" };
   return (
@@ -406,20 +545,28 @@ function ThisWeek({ r }: { r: SundayReport }) {
             ))}
           </div>
         )}
-      </div>
-      <div className="grid gap-4 lg:grid-cols-5">
-        <div className="card lg:col-span-3">
-          <h3 className="mb-2 text-sm font-medium">Calendar</h3>
-          <Calendar items={r.calendar} />
-        </div>
-        <div className="space-y-4 lg:col-span-2">
-          <div className="card">
-            <h3 className="mb-2 text-sm font-medium">Levels to watch</h3>
-            <Levels levels={r.watch_levels} />
+        {showRead && (
+          <div className="grid gap-3 border-t border-border pt-3 md:grid-cols-2">
+            <ReadRow label="Favors" tone="text-gain" text={r.narrative.plain_read.favors} />
+            <ReadRow label="Avoid" tone="text-loss" text={r.narrative.plain_read.avoid} />
           </div>
-          <TechBottom checks={r.tech_bottom} />
-        </div>
+        )}
       </div>
+      <More label="Full calendar, every level and the tech-bottom checklist">
+        <div className="grid gap-4 lg:grid-cols-5">
+          <div className="card lg:col-span-3">
+            <h3 className="mb-2 text-sm font-medium">Calendar</h3>
+            <Calendar items={r.calendar} />
+          </div>
+          <div className="space-y-4 lg:col-span-2">
+            <div className="card">
+              <h3 className="mb-2 text-sm font-medium">Levels to watch</h3>
+              <Levels levels={r.watch_levels} />
+            </div>
+            <TechBottom checks={r.tech_bottom} />
+          </div>
+        </div>
+      </More>
     </Section>
   );
 }
@@ -569,7 +716,15 @@ function Picks({ r }: { r: SundayReport }) {
 
 function Weather({ r }: { r: SundayReport }) {
   return (
-    <Section id="weather" title="Market weather" note="The colour is Sunday's read. Dashed lines are the levels that would flip it: green for better, red for worse.">
+    <Section id="weather" title="Market weather" note="Sunday's read of nine gauges. Open them for the charts: dashed lines are the levels that would flip each one, green for better, red for worse.">
+      <div className="flex flex-wrap gap-1.5">
+        {r.gauges.map((g) => (
+          <Pill key={g.id} cls={STATUS_CLS[g.status]}>
+            {g.name} {g.latest === null ? "" : g.latest < 2 ? g.latest.toFixed(3) : g.latest.toFixed(2)}
+          </Pill>
+        ))}
+      </div>
+      <More label="The nine gauges">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {r.gauges.map((g) => (
           <div key={g.id} className="card space-y-1.5">
@@ -591,42 +746,26 @@ function Weather({ r }: { r: SundayReport }) {
           </div>
         ))}
       </div>
+      </More>
     </Section>
   );
 }
 
-function Rotation({ r }: { r: SundayReport }) {
-  const quads = ["Leading", "Improving", "Weakening", "Lagging"] as const;
-  const doWhat: Record<string, string> = { Leading: "sell puts on dips", Improving: "start small", Weakening: "no new puts", Lagging: "wait" };
+function Rotation({ r, b }: { r: SundayReport; b: Brief }) {
+  const rows: [string, string[], string][] = [
+    ["Leading", b.leading, "sell puts on dips"],
+    ["Improving", b.improving, "start small"],
+    ["Weakening", r.rotation.filter((x) => x.quadrant === "Weakening").sort((a, c) => c.momentum - a.momentum).map((x) => x.name), "no new puts"],
+    ["Lagging", b.lagging, "wait"],
+  ];
   return (
-    <Section
-      id="rotation"
-      title="Rotation"
-      note="Each fund's return relative to the S&P 500: right of center has beaten it over 13 weeks, above center over the last 4. Funds tend to rotate clockwise: Improving, Leading, Weakening, Lagging."
-    >
-      <div className="card">
-        <RotationMap points={r.rotation.map((x) => ({ symbol: x.symbol, name: x.name, x: x.trend, y: x.momentum, quadrant: x.quadrant }))} />
-      </div>
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-        {quads.map((q) => (
-          <div key={q} className="card text-sm">
-            <div className="mb-2 flex items-center justify-between">
-              <Pill cls={QUAD_CLS[q]}>{q}</Pill>
-              <span className="text-xs text-muted">{doWhat[q]}</span>
-            </div>
-            <ul className="space-y-0.5">
-              {r.rotation
-                .filter((x) => x.quadrant === q)
-                .sort((a, b) => b.momentum - a.momentum)
-                .map((x) => (
-                  <li key={x.symbol} className="flex justify-between gap-2 tabular-nums">
-                    <span>
-                      {x.symbol} <span className="text-xs text-muted">{x.name}</span>
-                    </span>
-                    <span className={`text-xs ${sign(x.week)}`}>{spct(x.week)} wk</span>
-                  </li>
-                ))}
-            </ul>
+    <Section id="rotation" title="Rotation" note="Each group's return against the S&P 500: Leading has beaten it over 13 weeks and the last 4; Improving is catching up. Strongest 4-week momentum first.">
+      <div className="card space-y-2 text-sm">
+        {rows.map(([q, names, what]) => (
+          <div key={q} className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <Pill cls={QUAD_CLS[q]}>{q}</Pill>
+            <span className="text-xs text-muted">{what}:</span>
+            <span className={q === "Leading" || q === "Improving" ? "" : "text-muted"}>{names.length ? names.join(", ") : "none"}</span>
           </div>
         ))}
       </div>
@@ -636,13 +775,15 @@ function Rotation({ r }: { r: SundayReport }) {
 
 // ---------------------------------------------------------------------------
 
-function Watchlist({ rows }: { rows: CandidateRow[] }) {
+function Watchlist({ rows, read }: { rows: CandidateRow[]; read: string }) {
   return (
     <Section
       id="watchlist"
-      title="Watchlist + picks"
+      title="Watchlist"
       note="The watchlist plus any scan name or fund that qualifies as a pick this week, ranked by score. Names that can't be a pick this week keep their put call and sit below."
     >
+      {read && <p className="card max-w-3xl text-sm">{read}</p>}
+      <More label={`The full table (${rows.length} names)`}>
       <div className="card overflow-x-auto p-0">
         <table className="w-full text-sm tabular-nums">
           <thead>
@@ -700,6 +841,7 @@ function Watchlist({ rows }: { rows: CandidateRow[] }) {
           </tbody>
         </table>
       </div>
+      </More>
     </Section>
   );
 }
@@ -784,6 +926,58 @@ function Scoreboard({ log }: { log: LogRow[] }) {
           </table>
         </div>
       )}
+    </Section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function FactCheckPanel({ fc }: { fc: FactCheck | null }) {
+  if (!fc)
+    return (
+      <Section id="fact-check" title="Fact-check">
+        <p className="text-sm text-muted">This report was built before the automatic fact-check (added Dec 7, 2026).</p>
+      </Section>
+    );
+  const errs = errorsOf(fc);
+  const warns = warningsOf(fc);
+  const cross = fc.cross.filter((c) => c.compared);
+  return (
+    <Section
+      id="fact-check"
+      title="Fact-check"
+      note="Run on every build: each number in the words is matched against the price data, each line must carry one number everywhere, the sections must agree, and a few closes are compared with FRED."
+    >
+      <div className="card space-y-2 text-sm">
+        <p>
+          <Pill cls={errs.length ? "bg-loss/15 text-loss" : "bg-gain/15 text-gain"}>{errs.length ? `${errs.length} unresolved` : "passed"}</Pill>{" "}
+          {fc.matched} of {fc.checked} numbers found in the data{fc.outside ? `, ${fc.outside} from outside it (economic data, company news)` : ""}
+          {warns.length ? `, ${warns.length} notes` : ""}.
+          {cross.length > 0 && <> Second source: {cross.map((c) => `${c.symbol} vs ${c.source} ${c.ok ? "matches" : "is off"}`).join(", ")}.</>}
+        </p>
+        {fc.review && (
+          <p>
+            <span className="font-medium">Reviewer: {fc.review.verdict}.</span> <span className="text-muted">{fc.review.summary}</span>
+          </p>
+        )}
+        {(errs.length > 0 || warns.length > 0 || (fc.review?.open.length ?? 0) > 0) && (
+          <More label="Details">
+            <ul className="space-y-1 text-xs">
+              {[...errs, ...warns].map((i, k) => (
+                <li key={k}>
+                  <span className={i.level === "error" ? "text-loss" : "text-amber-600 dark:text-amber-400"}>{i.level === "error" ? "Error" : "Note"}</span> · {i.where}: {i.text}{" "}
+                  <span className="text-muted">→ {i.note}</span>
+                </li>
+              ))}
+              {fc.review?.open.map((t, k) => (
+                <li key={`o${k}`}>
+                  <span className="text-muted">Left open:</span> {t}
+                </li>
+              ))}
+            </ul>
+          </More>
+        )}
+      </div>
     </Section>
   );
 }
