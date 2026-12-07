@@ -8,7 +8,7 @@
  * Pure functions only: no Next.js, no database, no network (scripts import this directly).
  */
 
-export const RULES_VERSION = "2026.12.01.1";
+export const RULES_VERSION = "2026.12.07";
 
 export const RULES = {
   /** trading days used for the rotation map and the trend stage (≈ 4 and 13 weeks) */

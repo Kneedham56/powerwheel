@@ -95,10 +95,11 @@ How it runs (step 11 of the Sunday routine in [PREP.md](PREP.md)):
 
 ## For Kyle to decide
 
-- **A second model** as reviewer (option 7)? Not needed to start; revisit after a month of reviewer passes.
+- **A second model** as reviewer (option 7): **decided Dec 7, not now.** Kyle is fine without one while the
+  deterministic checks and the reviewer pass hold up.
 - **The rules' SMH 448 level.** RULES section 8 says "SMH holds a higher low above its early-November low (448)".
   SMH broke under it (low 393.88 on Nov 25, and traded under 448 again on Dec 4), so the check needs 20 sessions
   with no low under 448: early January at the earliest, even if chips recover now. Reset it to the new low (about
   394) or keep 448 as the line to win back? (A rules change: RULES.md + rules.ts + version.)
-- **Fed and CPI weeks.** The rules halve size in earnings weeks but say nothing about Fed or CPI weeks. The
-  in-a-hurry block only shows rule-based sizing, so if you want "half size in Fed weeks", it needs to be a rule.
+- **Earnings and event weeks:** no size cut (decided Dec 7; "half size in earnings weeks" was dropped in rules
+  2026.12.07). The in-a-hurry block only shows rule-based sizing.

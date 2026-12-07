@@ -686,7 +686,7 @@ export function buildBrief(r: BriefInputs): Brief {
       : `Tech-bottom checklist ${passing} of ${r.tech_bottom.length}: keep exposure about 1.0x; tech rallies are bounces to sell premium into (rules 6 and 8).`,
   ];
   const reporting = r.candidates.filter((c) => c.source === "Watchlist" && c.put_call.startsWith("Earnings"));
-  if (reporting.length) sizing.push(`Half size on names that report before Friday (rule 6): ${reporting.map((c) => `${c.symbol} (${c.put_call.replace(/^Earnings /, "")})`).join(", ")}.`);
+  if (reporting.length) sizing.push(`Reporting before Friday (not in the picks): ${reporting.map((c) => `${c.symbol} (${c.put_call.replace(/^Earnings /, "")})`).join(", ")}.`);
   const labels = (b.danger ?? []).map((x) => x.toLowerCase());
   const own = new Set((n.watch_levels ?? []).map((l) => l.label));
   const chosen = labels.length ? r.watch_levels.filter((l) => labels.includes(l.label.toLowerCase())) : r.watch_levels.filter((l) => own.has(l.label)).slice(0, 4);

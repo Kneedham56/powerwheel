@@ -1,6 +1,6 @@
 # PowerWheel rules
 
-**Version 2026.12.01.1** · the rules in force. They change often; every change gets a new version and a
+**Version 2026.12.07** · the rules in force. They change often; every change gets a new version and a
 line in the changelog at the bottom.
 
 This file is the plain-words half of the ruleset. The other half is [`src/lib/rules.ts`](../src/lib/rules.ts),
@@ -118,7 +118,6 @@ exactly when support breaks, because everyone's stops sit there too.
   fine, and the other account keeps selling puts within its own room.
 - At most about 12% of account value per ticker, and 25 to 30% per theme (a fund and the stocks inside it count as
   one theme; mega-cap tech and AI count as one).
-- Half size in earnings weeks.
 - Deploy about 60% of put room on Monday into 3 to 4 top picks; keep about 40% for red days and roll defense.
 
 ## 7. Managing the trade
@@ -196,6 +195,9 @@ are a choice rather than a rule, the AI makes its own choice and the race shows 
 
 ## Changelog
 
+- **2026.12.07:** dropped "half size in earnings weeks" (section 6). Kyle never set it (a chat proposed it), and
+  earnings weeks are where an option seller's best premium is. Earnings risk is still handled by section 3 (no
+  earnings before the expiration for the Sunday picks) and section 7 (profit velocity).
 - **2026.12.01.1:** names on Kyle's CORE watchlist are an exception to "no new puts on small speculative names"
   (section 1), on Kyle's call: his high-conviction names (today that matters for SOFI and OUST). All other limits
   still apply to them, and adding a name to CORE counts as a rules change. The Sunday picks are unchanged (they still
