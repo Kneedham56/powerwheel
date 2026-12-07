@@ -262,7 +262,7 @@ export const KINDRED: Ruleset = {
       checkWhyPenalty: 10,
     },
     top: { count: 5, maxPerSector: 2 },
-    techBottom: { smhLow: 448, hygAbove: 77.5, tltAbove: 80.2 },
+    techBottom: { lowWindow: 20, priorWindow: 40, ma: 50, confirmCloses: 2 }, // not read by Skynet (prep only); shape follows rules.ts
   },
   ai: {
     exposure: { monday: 1.1, wednesday: 1.3, ceiling: 1.5 },

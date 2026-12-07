@@ -1,6 +1,6 @@
 # PowerWheel rules
 
-**Version 2026.12.07** · the rules in force. They change often; every change gets a new version and a
+**Version 2026.12.07.1** · the rules in force. They change often; every change gets a new version and a
 line in the changelog at the bottom.
 
 This file is the plain-words half of the ruleset. The other half is [`src/lib/rules.ts`](../src/lib/rules.ts),
@@ -154,11 +154,14 @@ exactly when support breaks, because everyone's stops sit there too.
 Tech is a trend to ride again (closer-to-the-money puts on the leaders) only when most of these are true. Until then,
 tech rallies are bounces to sell premium into.
 
-- SMH holds a higher low above its early-November low (448).
-- SMH is back above its 50-day average.
-- Junk bonds (HYG) close above 77.50.
-- Long bonds (TLT) close above 80.20.
+- SMH makes a higher low: its lowest low of the last 20 sessions is above its lowest low of the 40 sessions before.
+- SMH closes above its 50-day average two days in a row.
+- Junk bonds (HYG) close above their 50-day average two days in a row.
+- Long bonds (TLT) close above their 50-day average two days in a row.
 - Chips (SMH) move into Improving or Leading on the rotation map.
+
+Every line moves with the chart, so the checklist never goes stale. Two closes, not one, because a single close over
+a line is often a head-fake; intraday moves don't count. The report's gauges use the same lines.
 
 ## 9. Trusting the machine
 
@@ -195,6 +198,10 @@ are a choice rather than a rule, the AI makes its own choice and the race shows 
 
 ## Changelog
 
+- **2026.12.07.1:** the tech-bottom checklist (section 8) moves with the chart. The fixed levels from mid-November
+  (SMH 448, HYG 77.50, TLT 80.20) went stale: SMH broke 448, so its check couldn't pass until January even on a
+  recovery. Now: a higher low on SMH (last 20 sessions vs the 40 before), and SMH, HYG and TLT closing above their
+  50-day average two days in a row.
 - **2026.12.07:** dropped "half size in earnings weeks" (section 6). Kyle never set it (a chat proposed it), and
   earnings weeks are where an option seller's best premium is. Earnings risk is still handled by section 3 (no
   earnings before the expiration for the Sunday picks) and section 7 (profit velocity).
