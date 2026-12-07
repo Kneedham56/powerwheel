@@ -107,7 +107,7 @@ repo; anyone can also run it by hand. The numbers come from [`src/lib/rules.ts`]
      ],
      "brief": {
        "plan": ["Sell puts on pullbacks in energy, staples and health care: AMZN, CVX and KO lead the picks.", "Wait for the Fed decision Wednesday before adding new puts."],
-       "avoid": ["Chips and AI names until SMH is back above 448.", "Regional banks and anything reporting before Friday."],
+       "avoid": ["Chips and AI names until SMH is back above its 50-day.", "Regional banks and anything reporting before Friday."],
        "danger": ["Junk bonds floor", "S&P 500 low", "Regional banks floor", "Fear gauge"],
        "new": "Energy and industrials moved into the lead while regional banks fell to lagging."
      }
@@ -121,7 +121,7 @@ repo; anyone can also run it by hand. The numbers come from [`src/lib/rules.ts`]
      green, yellow or red as of the last close. `good_level` and `bad_level` are prices that would flip the read
      (VIX: bad_level only; the two ratio gauges: both null).
    - `watch_levels`: the specific market levels worth watching this week (the report already adds the 50- and
-     200-day averages of SPY, QQQ, IWM and SMH, and SMH's 448). Market symbols only.
+     200-day averages of SPY, QQQ, IWM and SMH, and the SMH low a higher low has to hold). Market symbols only.
    - Scenarios: say "likely", "possible" or "less likely"; never promise an outcome. Exactly one is "likely", and
      it's the base case.
    - `brief` is the "In a hurry" block at the top of `/prep`, for a reader with 30 seconds. `plan`: 2 or 3 short
@@ -135,9 +135,12 @@ repo; anyone can also run it by hand. The numbers come from [`src/lib/rules.ts`]
    - **One line, one number.** Quote market numbers from `levels_to_quote`, to their decimals or with "near". The
      20-day low is the lowest *low*; say "lowest close" when you mean the close, and pick one per line. Two numbers
      within 1% for the same symbol anywhere in the report are an error.
+   - **The checklist's lines are the gauges' lines.** The tech-bottom checklist (rules section 8) watches the HYG
+     and TLT 50-day averages: when a gauge's "better" line is near one of them, use the 50-day itself
+     (`rules_lines` in the context).
    - **Scenario signs use the report's lines**: the gauges' flip levels and `watch_levels`. If a sign needs a new
      line, add it to `watch_levels` too.
-   - **A floor that already broke is a line to win back**: say so in the label ("SMH 448, win back").
+   - **A floor that already broke is a line to win back**: say so in the label ("SMH 50-day, win back").
    - **Moves:** use the context's week and 4-week numbers ("in a month" means the 4-week number). A move of single
      stocks isn't the fund's move: say "some chip stocks fell 8 to 12%", not "chips fell".
    - **Plain read vs picks:** `favors` names every group in `pick_groups`; `avoid` never names a group a pick is

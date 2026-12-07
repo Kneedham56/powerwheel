@@ -8,7 +8,7 @@
  * Pure functions only: no Next.js, no database, no network (scripts import this directly).
  */
 
-export const RULES_VERSION = "2026.12.07";
+export const RULES_VERSION = "2026.12.07.1";
 
 export const RULES = {
   /** trading days used for the rotation map and the trend stage (≈ 4 and 13 weeks) */
@@ -44,7 +44,13 @@ export const RULES = {
     checkWhyPenalty: 10,
   },
   top: { count: 5, maxPerSector: 2 },
-  techBottom: { smhLow: 448, hygAbove: 77.5, tltAbove: 80.2 },
+  // section 8, all lines move with the chart (2026.12.07.1; were fixed at SMH 448, HYG 77.50, TLT 80.20)
+  techBottom: {
+    lowWindow: 20, // the recent low: lowest low of the last 20 sessions...
+    priorWindow: 40, // ...must sit above the lowest low of the 40 sessions before it (a higher low)
+    ma: 50, // SMH, HYG and TLT close above their 50-day average...
+    confirmCloses: 2, // ...two closes in a row (one close over the line can be a head-fake)
+  },
 } as const;
 
 /**
@@ -252,6 +258,25 @@ export function techAt(bars: Bar[], end = bars.length): Tech | null {
     offHigh: high52 ? last / high52 - 1 : null,
     realizedVol,
   };
+}
+
+/** Section 8's higher low: the lowest low of the last `lowWindow` sessions vs the lowest low of the `priorWindow` before it. */
+export function higherLow(bars: Bar[], T: { lowWindow: number; priorWindow: number } = RULES.techBottom) {
+  if (bars.length < T.lowWindow + T.priorWindow) return null;
+  const lowest = (xs: Bar[]) => xs.reduce((a, x) => (x.low < a.low ? x : a));
+  const recent = lowest(bars.slice(-T.lowWindow));
+  const prior = lowest(bars.slice(-(T.lowWindow + T.priorWindow), -T.lowWindow));
+  return { recent: { date: recent.date, low: recent.low }, prior: { date: prior.date, low: prior.low }, pass: recent.low > prior.low };
+}
+
+/** Section 8's trend test: the last `confirmCloses` closes all above the `ma`-day average (each against its own day's average). */
+export function closesAbove(bars: Bar[], T: { ma: number; confirmCloses: number } = RULES.techBottom) {
+  const n = bars.length;
+  if (n < T.ma + T.confirmCloses - 1) return null;
+  const avg = (end: number) => bars.slice(end - T.ma, end).reduce((a, b) => a + b.close, 0) / T.ma;
+  let pass = true;
+  for (let k = 0; k < T.confirmCloses; k++) if (!(bars[n - 1 - k].close > avg(n - k))) pass = false;
+  return { last: bars[n - 1].close, ma: avg(n), pass };
 }
 
 // ---------------------------------------------------------------------------

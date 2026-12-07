@@ -12,9 +12,11 @@ import {
   SECTOR_FUND,
   STAGE_RANK,
   chooseStrike,
+  closesAbove,
   daysTo,
   dayLabel,
   expectedMove,
+  higherLow,
   inNeverSellZone,
   midOf,
   putCall,
@@ -268,6 +270,9 @@ export interface Check {
   label: string;
   detail: string;
   pass: boolean;
+  // the line the check is about, when it has one (added 2026-12-07; the fact-check holds the prose to it)
+  symbol?: string;
+  level?: number;
 }
 
 export interface WatchLevel {
@@ -371,23 +376,36 @@ function rsVsSpy(t: Tech, spy: Tech) {
   return { rs4: rel(t.ret4w, spy.ret4w), rs13: rel(t.ret13w, spy.ret13w) };
 }
 
+/** Section 8, every line from the chart: a higher low on SMH, and SMH, HYG and TLT holding above their 50-day on two closes. */
 function techBottom(bars: Record<string, Bar[]>, rotation: RotationRow[]): Check[] {
-  const smh = bars.SMH ? techAt(bars.SMH) : null;
-  const hyg = bars.HYG ? techAt(bars.HYG) : null;
-  const tlt = bars.TLT ? techAt(bars.TLT) : null;
-  const smhLow = smh ? Math.min(...bars.SMH.slice(-RULES.strike.floorLookback).map((b) => b.low)) : null;
-  const smhQ = rotation.find((r) => r.symbol === "SMH")?.quadrant ?? null;
   const T = RULES.techBottom;
   const f = (n: number | null | undefined) => (n === null || n === undefined ? "—" : n.toFixed(2));
+  const day = (d: string) => dayLabel(d).slice(4);
+  const hl = bars.SMH ? higherLow(bars.SMH) : null;
+  const above = (s: string, name: string): Check => {
+    const c = bars[s] ? closesAbove(bars[s]) : null;
+    return {
+      label: `${name} above its ${T.ma}-day`,
+      detail: c ? `${s} ${f(c.last)} vs ${T.ma}-day ${f(c.ma)}${c.pass ? "" : c.last > c.ma ? ` (needs ${T.confirmCloses} closes above)` : ""}` : "not enough history",
+      pass: !!c?.pass,
+      symbol: s,
+      level: c ? round2(c.ma) : undefined,
+    };
+  };
+  const smhQ = rotation.find((r) => r.symbol === "SMH")?.quadrant ?? null;
   return [
     {
-      label: `SMH holds above ${T.smhLow}`,
-      detail: smhLow !== null && smhLow <= T.smhLow ? `Broke under it: lowest low in 20 sessions ${f(smhLow)}` : `Lowest low in 20 sessions: ${f(smhLow)}`,
-      pass: smhLow !== null && smhLow > T.smhLow,
+      label: "SMH makes a higher low",
+      detail: hl
+        ? `${T.lowWindow}-day low ${f(hl.recent.low)} (${day(hl.recent.date)}) vs the low before it ${f(hl.prior.low)} (${day(hl.prior.date)})${hl.pass ? "" : `: hold ${f(hl.recent.low)} and it turns into a higher low`}`
+        : "not enough history",
+      pass: !!hl?.pass,
+      symbol: "SMH",
+      level: hl ? round2(hl.pass ? hl.prior.low : hl.recent.low) : undefined,
     },
-    { label: "SMH above its 50-day", detail: `SMH ${f(smh?.last)} vs 50-day ${f(smh?.sma50)}`, pass: !!smh && smh.vs50 !== null && smh.vs50 > 0 },
-    { label: `Junk bonds (HYG) above ${T.hygAbove}`, detail: `HYG ${f(hyg?.last)}`, pass: !!hyg && hyg.last > T.hygAbove },
-    { label: `Long bonds (TLT) above ${T.tltAbove}`, detail: `TLT ${f(tlt?.last)}`, pass: !!tlt && tlt.last > T.tltAbove },
+    above("SMH", "SMH"),
+    above("HYG", "Junk bonds (HYG)"),
+    above("TLT", "Long bonds (TLT)"),
     { label: "Chips Improving or Leading", detail: `SMH is ${smhQ ?? "unknown"} on the rotation map`, pass: smhQ === "Improving" || smhQ === "Leading" },
   ];
 }
@@ -405,13 +423,12 @@ function defaultLevels(bars: Record<string, Bar[]>): SundayNarrative["watch_leve
     if (t?.sma200) out.push({ label: `${s} 200-day average`, symbol: s, level: round2(t.sma200), good_when: "above", why: "The long-term trend line." });
     if (t?.sma50) out.push({ label: `${s} 50-day average`, symbol: s, level: round2(t.sma50), good_when: "above", why: "The medium-term trend line." });
   }
-  const smh = bars.SMH ? techAt(bars.SMH) : null;
-  const broken = !!smh?.floor && smh.floor <= RULES.techBottom.smhLow;
-  out.push(
-    broken
-      ? { label: "SMH early-November low (broken, win back)", symbol: "SMH", level: RULES.techBottom.smhLow, good_when: "above", why: "SMH broke under it. Back above it is the first step of a tech bottom (rules section 8)." }
-      : { label: "SMH early-November low", symbol: "SMH", level: RULES.techBottom.smhLow, good_when: "above", why: "A higher low above it is the first sign of a tech bottom." },
-  );
+  // the low SMH has to hold for a higher low (rules section 8): the lowest low of the whole window
+  const hl = bars.SMH ? higherLow(bars.SMH) : null;
+  if (hl) {
+    const low = hl.pass ? hl.prior : hl.recent;
+    out.push({ label: `SMH ${dayLabel(low.date).slice(4)} low`, symbol: "SMH", level: round2(low.low), good_when: "above", why: "The low of the chip selloff. Holding above it builds the higher low a tech bottom needs (rules section 8)." });
+  }
   return out;
 }
 
@@ -759,7 +776,7 @@ export function sundayContext(r: SundayReport) {
     // quote these exactly: the fact-check matches every number in the prose against them
     levels_to_quote: r.facts ? levelsToQuote(r.facts) : {},
     lines_already_in_report: r.watch_levels.map((l) => `${l.symbol} ${l.level} (${l.label}, good ${l.good_when})`),
-    rules_lines: [`SMH ${RULES.techBottom.smhLow}`, `HYG ${RULES.techBottom.hygAbove}`, `TLT ${RULES.techBottom.tltAbove}`],
+    rules_lines: r.tech_bottom.filter((c) => c.level !== undefined).map((c) => `${c.symbol} ${c.level} (${c.label})`),
     pick_groups: [...new Set(r.picks.map((p) => r.candidates.find((c) => c.symbol === p.symbol)?.group).filter(Boolean).map((g) => FUNDS[g!]?.name ?? g))],
     reporting_before_friday: r.candidates.filter((c) => c.source === "Watchlist" && c.put_call.startsWith("Earnings")).map((c) => `${c.symbol}: ${c.put_call}`),
   };

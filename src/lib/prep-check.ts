@@ -303,10 +303,7 @@ export function factCheck(r: SundayReport, facts: FactSheet, opts: { watchlistSi
     if (g.bad_level !== null) declared.push({ symbol: s, value: g.bad_level, where: `${g.name} gauge (worse past ${g.bad_level})` });
   }
   for (const l of r.watch_levels) declared.push({ symbol: l.symbol, value: l.level, where: `level "${l.label}"` });
-  const T = RULES.techBottom;
-  declared.push({ symbol: "SMH", value: T.smhLow, where: "tech-bottom rule (SMH)" });
-  declared.push({ symbol: "HYG", value: T.hygAbove, where: "tech-bottom rule (HYG)" });
-  declared.push({ symbol: "TLT", value: T.tltAbove, where: "tech-bottom rule (TLT)" });
+  for (const c of r.tech_bottom) if (c.symbol && c.level !== undefined) declared.push({ symbol: c.symbol, value: c.level, where: `tech-bottom "${c.label}"` });
 
   const factValues = (s: string) => {
     const f = facts[s];
@@ -424,7 +421,10 @@ export function factCheck(r: SundayReport, facts: FactSheet, opts: { watchlistSi
   const factOf = (d: Declared) => {
     const f = facts[d.symbol];
     if (!f) return null;
-    return (Object.keys(LEVEL_NAMES) as (keyof SymbolFacts)[]).find((k) => typeof f[k] === "number" && Math.abs((f[k] as number) - d.value) <= Math.max(0.051, d.value * 0.004)) ?? null;
+    const near = (Object.keys(LEVEL_NAMES) as (keyof SymbolFacts)[])
+      .filter((k) => typeof f[k] === "number" && Math.abs((f[k] as number) - d.value) <= Math.max(0.051, d.value * 0.0015))
+      .sort((a, b) => Math.abs((f[a] as number) - d.value) - Math.abs((f[b] as number) - d.value));
+    return near[0] ?? null;
   };
   const family = (k: keyof SymbolFacts) => (k.startsWith("low20") ? "low" : k.startsWith("high20") ? "high" : k);
   const seenPair = new Set<string>();
@@ -460,6 +460,10 @@ export function factCheck(r: SundayReport, facts: FactSheet, opts: { watchlistSi
     const pastGood = g.good_level !== null && (badHigh ? g.latest <= g.good_level : g.latest >= g.good_level);
     if (pastBad && g.status === "green") add({ level: "error", kind: "gauge", where: `${g.name} gauge`, text: `green at ${g.latest}`, note: `It is past its own worse line ${g.bad_level}.` });
     if (pastGood && g.status === "red") add({ level: "error", kind: "gauge", where: `${g.name} gauge`, text: `red at ${g.latest}`, note: `It is past its own better line ${g.good_level}.` });
+    // the checklist's line for this symbol (rules section 8) is the gauge's "better" line too
+    const tb = r.tech_bottom.find((c) => c.symbol === GAUGE_SERIES[g.id] && c.level !== undefined && /\d+-day$/.test(c.label));
+    if (tb && g.good_level !== null && Math.abs(g.good_level - tb.level!) / tb.level! > 0.001 && Math.abs(g.good_level - tb.level!) / tb.level! <= 0.02)
+      add({ level: "error", kind: "gauge", where: `${g.name} gauge`, text: `better above ${g.good_level}`, note: `The tech-bottom checklist's line is ${tb.level} (${tb.label}): use it as the gauge's better line so both say the same thing.` });
     if (!g.reading) add({ level: "error", kind: "gauge", where: `${g.name} gauge`, text: "no reading", note: "Every gauge needs a reading." });
   }
 
@@ -470,15 +474,6 @@ export function factCheck(r: SundayReport, facts: FactSheet, opts: { watchlistSi
     if (f?.low20 !== null && f?.low20 !== undefined && l.good_when === "above" && /\b(?:low|floor)\b/i.test(l.label) && !/broken|win back|reclaim/i.test(l.label) && f.low20 < l.level && f.last < l.level)
       add({ level: "warn", kind: "same-line", where: `level "${l.label}"`, text: `${l.symbol} ${l.level}`, note: `Already broken: the 20-day low is ${f.low20} and the last close ${f.last}. Call it a line to win back, not a floor.` });
   }
-  const smh = facts.SMH;
-  if (smh?.low20 !== null && smh?.low20 !== undefined && smh.low20 < T.smhLow)
-    add({
-      level: "info",
-      kind: "rule",
-      where: "tech-bottom checklist",
-      text: `SMH ${T.smhLow}`,
-      note: `SMH's 20-day low (${smh.low20}) is under the rules' early-November low (${T.smhLow}), so "holds a higher low above ${T.smhLow}" can't pass until the low rolls off or the level is reset in RULES §8 (Kyle's call).`,
-    });
 
   // 5. the story: the plain read must agree with the map and the picks
   const quad = new Map(r.rotation.map((x) => [x.symbol, x.quadrant]));

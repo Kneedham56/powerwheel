@@ -51,7 +51,8 @@ something another section contradicts. This doc lists the options, what was buil
 4. **Agreement.** Gauge colour vs its own lines (**error**); a pick in a group the plain read says to avoid
    (**error**); favored groups that are lagging, avoided groups that are leading, pick groups missing from
    "favors", never-sell names missing from the watchlist line, not exactly one likely scenario (warnings); a
-   "floor" that's already broken (warning); the rules' SMH 448 when SMH is below it (note for Kyle).
+   "floor" that's already broken (warning); a gauge whose "better" line is near but not the checklist's 50-day
+   (error).
 5. **Second source.** The script fetches FRED's VIXCLS, SP500 and NASDAQ100 and compares the last 10 days: VIX
    closes within 0.3%, daily moves within 0.25 points. Off: **error**. No network: noted, not an error.
 
@@ -97,9 +98,8 @@ How it runs (step 11 of the Sunday routine in [PREP.md](PREP.md)):
 
 - **A second model** as reviewer (option 7): **decided Dec 7, not now.** Kyle is fine without one while the
   deterministic checks and the reviewer pass hold up.
-- **The rules' SMH 448 level.** RULES section 8 says "SMH holds a higher low above its early-November low (448)".
-  SMH broke under it (low 393.88 on Nov 25, and traded under 448 again on Dec 4), so the check needs 20 sessions
-  with no low under 448: early January at the earliest, even if chips recover now. Reset it to the new low (about
-  394) or keep 448 as the line to win back? (A rules change: RULES.md + rules.ts + version.)
+- **The rules' SMH 448 level:** **decided Dec 7, all checklist lines are dynamic** (rules 2026.12.07.1): a higher
+  low on SMH, and SMH, HYG and TLT closing above their 50-day two days in a row. The fact-check holds the prose
+  and the gauges to those lines.
 - **Earnings and event weeks:** no size cut (decided Dec 7; "half size in earnings weeks" was dropped in rules
   2026.12.07). The in-a-hurry block only shows rule-based sizing.
