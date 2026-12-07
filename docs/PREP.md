@@ -42,13 +42,14 @@ repo; anyone can also run it by hand. The numbers come from [`src/lib/rules.ts`]
      "universe_scan": "universe.json",
      "earnings": ["<earnings file>"],
      "options": ["quotes.json"],
-     "narrative": "narrative.json"
+     "narrative": "narrative.json",
+     "review": "review.json"
    }
    ```
 
    `run_date` is today. Add `"through": "YYYY-MM-DD"` (the last close) when running on a trading day, so a
-   half-finished bar isn't used. You can list `quotes.json` and `narrative.json` now: files that don't exist yet are
-   ignored until they do.
+   half-finished bar isn't used. You can list `quotes.json`, `narrative.json` and `review.json` now: files that don't
+   exist yet are ignored until they do.
 6. **Option quotes.** `npm run prep -- quote-plan manifest.json` lists up to 16 symbols (SPY last, for the baseline)
    with the expiry and a strike window (`min_strike` to `target_strike`). Always use helper agents for this (a few
    symbols each): for each symbol, call `get_option_instruments` (chain_symbol, expiration_dates = that expiry,
@@ -65,7 +66,10 @@ repo; anyone can also run it by hand. The numbers come from [`src/lib/rules.ts`]
    this week's quadrant changes, the watchlist's stages, the picks and last week's logged results.
    `watchlist_never_sell` lists watchlist names below the 200-day on the lower band: mention them in
    `plain_read.watchlist` as names to leave alone. A stage of "Unknown" means too little price history (a recent
-   listing); treat it as not a pick.
+   listing); treat it as not a pick. `levels_to_quote` has every market number you may quote (closes, averages,
+   20-day lows and highs, moves); `lines_already_in_report` and `rules_lines` are lines the report already draws;
+   `pick_groups` are the groups the picks come from; `reporting_before_friday` are watchlist names with earnings
+   before expiry.
 8. **Research.** WebSearch (standard mode) for: what moved markets last week and why; the US economic calendar for
    this week (CPI, PPI, jobs, retail sales, PCE, GDP, jobless claims, FOMC decisions and minutes, Fed speakers),
    confirming Fed dates on federalreserve.gov; market holidays and half days; big IPOs and index events. Earnings
@@ -100,7 +104,13 @@ repo; anyone can also run it by hand. The numbers come from [`src/lib/rules.ts`]
      },
      "watch_levels": [
        { "label": "Junk bonds floor", "symbol": "HYG", "level": 76.8, "good_when": "above", "why": "A close below says credit is cracking." }
-     ]
+     ],
+     "brief": {
+       "plan": ["Sell puts on pullbacks in energy, staples and health care: AMZN, CVX and KO lead the picks.", "Wait for the Fed decision Wednesday before adding new puts."],
+       "avoid": ["Chips and AI names until SMH is back above 448.", "Regional banks and anything reporting before Friday."],
+       "danger": ["Junk bonds floor", "S&P 500 low", "Regional banks floor", "Fear gauge"],
+       "new": "Energy and industrials moved into the lead while regional banks fell to lagging."
+     }
    }
    ```
 
@@ -112,11 +122,42 @@ repo; anyone can also run it by hand. The numbers come from [`src/lib/rules.ts`]
      (VIX: bad_level only; the two ratio gauges: both null).
    - `watch_levels`: the specific market levels worth watching this week (the report already adds the 50- and
      200-day averages of SPY, QQQ, IWM and SMH, and SMH's 448). Market symbols only.
-   - Scenarios: say "likely", "possible" or "less likely"; never promise an outcome.
-10. **Build.** `npm run prep -- build manifest.json --dry-run`, fix anything it complains about, then run it again
-    without `--dry-run`. It settles last week's logged picks, saves the report and logs this week's picks.
-11. **Report.** Finish with a short message (it goes to a phone): the headline, the top picks with strike and premium,
-    the 2 or 3 biggest calendar items, and anything that failed.
+   - Scenarios: say "likely", "possible" or "less likely"; never promise an outcome. Exactly one is "likely", and
+     it's the base case.
+   - `brief` is the "In a hurry" block at the top of `/prep`, for a reader with 30 seconds. `plan`: 2 or 3 short
+     bullets on what to do (the groups and the top picks, and any waiting for an event). `avoid`: 2 or 3 short
+     bullets. `danger`: the labels of 3 or 4 `watch_levels` that would change the plan (add a VIX level with
+     symbol "VIX" if the fear gauge is one of them). `new`: one sentence, the one thing that's new this week. The
+     page adds the rotation groups, the picks with their puts, the rules' sizing notes and the key dates from the
+     data, so don't repeat those as lists.
+
+   **One story.** Every part points the same way, and the fact-check enforces it:
+   - **One line, one number.** Quote market numbers from `levels_to_quote`, to their decimals or with "near". The
+     20-day low is the lowest *low*; say "lowest close" when you mean the close, and pick one per line. Two numbers
+     within 1% for the same symbol anywhere in the report are an error.
+   - **Scenario signs use the report's lines**: the gauges' flip levels and `watch_levels`. If a sign needs a new
+     line, add it to `watch_levels` too.
+   - **A floor that already broke is a line to win back**: say so in the label ("SMH 448, win back").
+   - **Moves:** use the context's week and 4-week numbers ("in a month" means the 4-week number). A move of single
+     stocks isn't the fund's move: say "some chip stocks fell 8 to 12%", not "chips fell".
+   - **Plain read vs picks:** `favors` names every group in `pick_groups`; `avoid` never names a group a pick is
+     in, and names only lagging or weakening groups (or event risk).
+10. **Build and fact-check.** `npm run prep -- build manifest.json --dry-run`. It fact-checks the report first
+    ([PREP-FACTCHECK.md](PREP-FACTCHECK.md)): every number in the prose against the data, one number per line,
+    the sections against each other, and VIX, S&P 500 and Nasdaq 100 against FRED. Fix every error in
+    `narrative.json` (never in the data) and read every warning: fix it, or leave it if it's right (say why in
+    `review.json`). Run the dry run again until it shows no errors.
+11. **Review.** `npm run prep -- review-pack manifest.json > pack.json`, then hand `pack.json` to a helper agent
+    that didn't write the report, with the reviewer prompt in [PREP-FACTCHECK.md](PREP-FACTCHECK.md). Fix what it
+    gets right, rebuild with `--dry-run`, and write `review.json`:
+    `{"verdict": "one story", "summary": "One or two sentences.", "fixed": ["..."], "open": ["what you left and why"]}`.
+12. **Save.** `npm run prep -- build manifest.json` (no `--dry-run`). It settles last week's logged picks, saves the
+    report with its fact-check and logs this week's picks. It refuses to save with fact-check errors; `--force`
+    saves anyway and shows them on the page, so use it only for a check you're sure is wrong, and say so in the
+    final message.
+13. **Report.** Finish with a short message (it goes to a phone): the headline, the top picks with strike and premium,
+    the 2 or 3 biggest calendar items, the fact-check line (numbers checked, errors, warnings, reviewer verdict) and
+    anything that failed.
 
 ## Wednesday
 

@@ -28,6 +28,7 @@ The AI forecasting / watchlist ideas in `docs/PRD-v1.0.md` are **parked**; curre
 ## Rules and weekly prep
 - **One ruleset, two halves:** `docs/RULES.md` (plain words) and `src/lib/rules.ts` (thresholds, weights, indicator math, scoring). Same `RULES_VERSION` in both. Every decision-maker reads them: the weekly prep now, the AI-vs-Kyle race next. Change a rule → edit both, bump the version, add a changelog line.
 - **Weekly prep:** `src/lib/prep.ts` (pure builder) + `scripts/prep.ts` (`npm run prep -- …`, I/O and DB) + `docs/PREP.md` (the runbook the Sunday and Wednesday routines follow). Reports go to `prep_reports` (jsonb), the top 5 picks plus an SPY baseline to `pick_log`, settled at expiry the next Sunday.
+- **Prep fact-check:** `src/lib/prep-check.ts` (pure) runs in every `npm run prep -- build`: each number in the prose vs the bars (`facts`), one number per line, sections agreeing (gauges, levels, plain read vs rotation and picks), VIX/S&P/Nasdaq vs FRED; errors block the save. Plus a reviewer helper agent each Sunday. Proposal and options: `docs/PREP-FACTCHECK.md`. The page leads with the "In a hurry" block (`brief`, built by `buildBrief`).
 - **`/prep` is public** (exempted in `src/proxy.ts`): market and watchlist data only. Never put anything about an account in a report (holdings, sizes, leverage, P&L).
 
 ## AI-vs-Kyle race
