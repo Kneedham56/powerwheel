@@ -56,6 +56,18 @@ export interface Levers {
   deltaTarget?: number;
   /** weekly premium ÷ strike for putStrike "roc", e.g. 0.01 */
   rocTarget?: number;
+  /**
+   * putStrike "roc" (Morgana, Kyle's targets): `low` (0.007) on risk-off weeks, `high` (0.015) on confident names (IV
+   * rank at least `highIvRank`; with `highWhenCool`, only while levers.fear.lock's symbol is not over its average),
+   * else `rocTarget`. `placebo: { high, low }` picks each name's tier at random with these shares instead.
+   * `fallbackDelta` (0.2): a name with no strike paying its target (under the delta cap) gets the highest strike at
+   * or under this |delta| paying `ai.minWeekly` instead of being skipped.
+   */
+  rocTiers?: { high?: number; low?: number; highIvRank?: number; highWhenCool?: boolean; placebo?: { high: number; low: number }; fallbackDelta?: number };
+  /** false: stocks with no known sector (theme "Other") aren't capped together by ai.perTheme (a data gap, not a theme). */
+  otherCap?: boolean;
+  /** After the ranked names, idle buying power goes into puts on these index funds (engine.ts fillPuts). */
+  fill?: { symbols: string[]; delta?: number; minWeekly?: number; perTicker?: number };
   /** Never sell assigned shares at a loss: no floor stop, no downtrend sale. They leave only by being called away. */
   holdUntilGreen?: boolean;
   /** Friday: an in-the-money put is bought back (at intrinsic + $0.05) instead of assigned. */
@@ -265,7 +277,7 @@ export const ETFS: string[] = [
   "XLU", "XLV", "XLY", "XME", "XOP", "XRT", "YANG", "YINN", "ZSL"
 ];
 
-export const USED_NAMES = ["Kindred", "Nasus", "Azir", "Veigar", "Talon", "Zed", "Braum", "Ornn", "Jhin", "Xayah", "Zilean", "Lux", "Taric", "Ashe", "Varus", "Shen", "Nautilus", "Seraphine", "Sivir", "Kayle"]; // Sivir: renamed Seraphine before use (Kyle, Nov 30) // Nautilus: the TSLA covered-call rule in skynet/cc-study.ts (a study, not an engine ruleset)
+export const USED_NAMES = ["Kindred", "Nasus", "Azir", "Veigar", "Talon", "Zed", "Braum", "Ornn", "Jhin", "Xayah", "Zilean", "Lux", "Taric", "Ashe", "Varus", "Shen", "Nautilus", "Seraphine", "Sivir", "Kayle", "Morgana"]; // Sivir: renamed Seraphine before use (Kyle, Nov 30) // Nautilus: the TSLA covered-call rule in skynet/cc-study.ts (a study, not an engine ruleset)
 
 /** The first Skynet ruleset: the live RULES and AI as of RULES_VERSION 2026.11.16.1, unchanged. */
 export const KINDRED: Ruleset = {
@@ -692,7 +704,27 @@ export const KAYLE: Ruleset = {
   },
 };
 
-export const RULESETS: Record<string, Ruleset> = { kindred: KINDRED, "kindred-roc1": KINDRED_ROC1, nasus: NASUS, azir: AZIR, veigar: VEIGAR, talon: TALON, zed: ZED, braum: BRAUM, ornn: ORNN, jhin: JHIN, xayah: XAYAH, zilean: ZILEAN, lux: LUX, taric: TARIC, ashe: ASHE, varus: VARUS, shen: SHEN, seraphine: SERAPHINE, kayle: KAYLE };
+/**
+ * Morgana: Kyle's way of running the wheel, as he described it (2026-12-08): all the buying power every week, no idle
+ * cash, assignment is fine. Azir's picks, strikes and share handling at the full 2x margin cap (Monday and Wednesday),
+ * with the per-name and per-theme caps scaled to it (10% and 20% of the buying power, as in Azir). On dangerous weeks
+ * (SPY under its 175-day, where Azir stops) it keeps selling at half size, 1x, instead of stopping.
+ * His premium targets (`levers.rocTiers`: 1%, 1.5% when confident, 0.7% when careful) were tested in the same round and
+ * lost on every list: only wilder names pay 1% at a safe distance, and their assigned shares gave back the premium.
+ * Index-fund puts for leftover buying power (`levers.fill`) and no shared cap for unknown sectors (`otherCap`) were
+ * within noise. 2x adds a few points a year over Azir and about doubles the drawdowns.
+ */
+export const MORGANA: Ruleset = {
+  ...AZIR,
+  name: "Morgana",
+  parent: "Azir",
+  created: "2026-12-08",
+  note: "Azir at full buying power (2x, Monday and Wednesday, caps scaled to it); half size (1x) on risk-off weeks instead of stopping.",
+  ai: { ...AZIR.ai, exposure: { monday: 2, wednesday: 2, ceiling: 2 }, perTicker: 0.2, perTheme: 0.4 },
+  levers: { ...AZIR.levers, riskOffScale: 0.5 },
+};
+
+export const RULESETS: Record<string, Ruleset> = { kindred: KINDRED, "kindred-roc1": KINDRED_ROC1, nasus: NASUS, azir: AZIR, veigar: VEIGAR, talon: TALON, zed: ZED, braum: BRAUM, ornn: ORNN, jhin: JHIN, xayah: XAYAH, zilean: ZILEAN, lux: LUX, taric: TARIC, ashe: ASHE, varus: VARUS, shen: SHEN, seraphine: SERAPHINE, kayle: KAYLE, morgana: MORGANA };
 
 export function getRuleset(name: string): Ruleset {
   const r = RULESETS[name.toLowerCase()];

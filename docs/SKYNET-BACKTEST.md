@@ -65,6 +65,7 @@ Every run trades the same account (`ACCOUNT` in `skynet/backtest.ts`), so runs c
 - **Ashe** is Jhin skipping event weeks: a name is left out when its front-week at-the-money IV is more than 1.05x the next expiry's (`levers.longs.calls.filters={"term":[null,1.05]}`), which is almost always an earnings week. Calls bought in those weeks lose on average; puts sold in them earn.
 - **Shen** is the round-10 live proposal: Varus's two tools at the risk study's size, Braum's book at 0.6x and Ashe's calls at 1% a week, both skipping ETFs (`exclude: ETFS`, the hand-made fund list in rulesets.ts). The rest sits in T-bills.
 - **Kayle** is Azir with Kyle's two entry filters from his own 2026 trades (`levers.fear`): the fear meter (puts only on names at IV rank 0.25+, |delta| at most 0.20, 0.25 at rank 0.50+) and the hot-tape lock (while SMH closed above its 50-day, no puts under IV rank 0.25). On 2018–2025 each did no better than a random skip of the same share of names, and both cost return against Azir by leaving the account in cash.
+- **Morgana** is Kyle's way of running the wheel: Azir at the full 2x every Monday and Wednesday (per-name and per-theme caps scaled to it), selling at half size (1x) on risk-off weeks instead of stopping. More return than Azir and about double the drawdowns. His premium targets (1% a week, 1.5% when confident, 0.7% when careful; `levers.rocTiers`) lost to Azir's strike at the same size: only wilder names pay 1% that far out.
 - **Varus** is the round-9 toolkit champion: Braum's book at 0.7x (weeklies-at-the-time names only) plus Ashe's calls on top at 2.5% a week, in one account. The shares carry calm years like 2017 (where the calls lost); the calls carry the explosive ones.
 
 ## Variants and levers
@@ -76,6 +77,9 @@ Skynet-only levers live under `levers` on the ruleset (`Levers` in `skynet/rules
 | Lever | What it does |
 |---|---|
 | `levers.putStrike=roc` + `levers.rocTarget=0.01` | Monday puts take the furthest out-of-the-money strike, below Monday's price, that pays at least the target for the week. There's no expected-move or floor cap. Wednesday redeploys keep the expected-move strike. |
+| `levers.rocTiers={"high":0.015,"low":0.007,"highIvRank":0.25,"highWhenCool":true,"fallbackDelta":0.2}` | With `putStrike=roc` (Morgana, Kyle's targets): each Monday put aims for `low` on risk-off weeks (with `riskOffScale=1` the puts keep going), `high` on a confident name (IV rank at least `highIvRank`; with `highWhenCool`, only while `levers.fear.lock`'s symbol is under its average), else `rocTarget`. `fallbackDelta`: a name with no strike paying its target gets the highest strike at or under this \|delta\| paying `ai.minWeekly` instead of being skipped. `placebo: {"high":0.13,"low":0.26}` picks the tiers at random with these shares. |
+| `levers.otherCap=false` | Stocks with no known sector (theme "Other") aren't capped together by `ai.perTheme`. |
+| `levers.fill={"symbols":["QQQ","SPY","IWM","DIA"],"delta":0.25,"perTicker":0.5}` | After the ranked names (Monday and Wednesday), buying power still under the day's target goes into puts on these funds: the highest strike at or under `delta` paying `minWeekly` (default 0.1%), up to `perTicker` of the account each. |
 | `levers.holdUntilGreen=true` | Assigned shares are never sold: no floor stop and no downtrend sale. They leave only by being called away. Covered calls already go at or above the cost. |
 | `levers.avoidAssignment=true` | Friday: an in-the-money put is bought back at intrinsic + $0.05 instead of assigned. There are no Friday quotes, so that price stands in for the fill. |
 | `levers.ccCoverage=0.5` | Covered calls on this share of each lot's contracts, rounded down. |
@@ -297,7 +301,7 @@ It works the same way the race does (`src/lib/race.ts`, [RACE.md](RACE.md)), fro
 Each run writes `data/backtests/<ruleset>/<from>_<to>_<timestamp>/` (gitignored, never commit it):
 
 - `run.json`: everything the `/skynet` page reads (format 2): the ruleset, the options, the totals and years, every week, every trade, the graded trades and the end state. Runs from before format 2 don't appear on the page; rerun them to see them. Each week also lists `holdings`: the shares held at Friday's close (name, shares, close). The page shows them over a week's trades. Runs from before 2026-11-24 don't have them and show premium by ticker instead.
-- `weeks.csv`: one row per week: value, return, drawdown, leverage, premium, counts, holdings, and `spy_*` for the benchmark
+- `weeks.csv`: one row per week: value, return, drawdown, leverage, premium, counts, holdings, and `spy_*` for the benchmark. Leverage (and `avg_leverage` in the summary) is read at Friday's close, after the week's puts settle, so it's mostly assigned shares; the puts sold during the week aren't in it.
 - `trades.csv`: every sale, buyback, expiry, assignment, share sale and skip, each with a note saying why
 - `graded.csv`: closed trades scored the way the race's review scores them (win = net premium after the move past the strike)
 - `years.csv`: the year-by-year summary

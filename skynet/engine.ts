@@ -97,17 +97,39 @@ const isBook = (l: Lot) => l.theme === CORE || l.theme === HOLD;
 /** The wheel off: swing, buy and hold or long options alone. */
 export const noOptions = (rs: Ruleset) => swingOf(rs)?.mode === "only" || holdOf(rs)?.mode === "only" || longsOf(rs)?.mode === "only" || leapsOf(rs)?.mode === "only";
 
-/** Share of the exposure target new puts may use: 1, or `riskOffScale` when a regime lever says risk-off. */
-export function regimeScale(rs: Ruleset, g?: Regime): number {
+/** Does a regime lever (SPY's average, VIX) say risk-off? */
+export function riskOff(rs: Ruleset, g?: Regime): boolean {
   const lv = rs.levers;
-  if (!lv || !g) return 1;
-  let off = false;
+  if (!lv || !g) return false;
   if (lv.spyMaDays && g.spy.length >= lv.spyMaDays) {
     const ma = g.spy.slice(-lv.spyMaDays).reduce((a, b) => a + b, 0) / lv.spyMaDays;
-    if (g.spy.at(-1)! < ma * (1 - (lv.spyMaBand ?? 0))) off = true;
+    if (g.spy.at(-1)! < ma * (1 - (lv.spyMaBand ?? 0))) return true;
   }
-  if (lv.vixMax !== undefined && g.vix !== null && g.vix > lv.vixMax) off = true;
-  return off ? (lv.riskOffScale ?? 0) : 1;
+  return lv.vixMax !== undefined && g.vix !== null && g.vix > lv.vixMax;
+}
+
+/** Share of the exposure target new puts may use: 1, or `riskOffScale` when a regime lever says risk-off. */
+export function regimeScale(rs: Ruleset, g?: Regime): number {
+  return riskOff(rs, g) ? (rs.levers?.riskOffScale ?? 0) : 1;
+}
+
+/**
+ * levers.rocTiers (Morgana): the weekly premium a Monday put aims for. `low` on risk-off weeks (play it safe), else
+ * `high` for a confident name (IV rank at least `highIvRank`, and with `highWhenCool` only while the lock symbol is
+ * not over its average), else the ruleset's `rocTarget`. `placebo` picks the tier from a hash of the name and date.
+ */
+function rocFor(rs: Ruleset, c: CandidateRow, date: string, off: boolean, locked: boolean): number {
+  const base = rs.levers?.rocTarget ?? 0.01;
+  const t = rs.levers?.rocTiers;
+  if (!t) return base;
+  if (t.placebo) {
+    const u = hashRand(c.symbol, `${date}|roc`);
+    return u < t.placebo.high ? (t.high ?? base) : u < t.placebo.high + t.placebo.low ? (t.low ?? base) : base;
+  }
+  if (off && t.low !== undefined) return t.low;
+  const r = c.iv_rank ?? null;
+  if (t.high !== undefined && r !== null && r >= (t.highIvRank ?? 0) && !(t.highWhenCool && locked)) return t.high;
+  return base;
 }
 
 /** Shares are stopped out: the floor stop (Kindred), or a loss of `levers.shareStop` from cost; never with holdUntilGreen. */
@@ -222,7 +244,8 @@ function dteTarget(rs: Ruleset, c: CandidateRow, date: string, exp: string) {
 function sellPuts(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, cands: CandidateRow[], quotes: QuoteBook, spots: Record<string, number>, date: string, expiry: string, exposureTarget: number, day: "monday" | "wednesday", g?: Regime) {
   const A = rs.ai;
   const locked = lockOn(rs, g);
-  const roc = day === "monday" && rs.levers?.putStrike === "roc" ? (rs.levers.rocTarget ?? 0.01) : null;
+  const useRoc = day === "monday" && rs.levers?.putStrike === "roc";
+  const off = riskOff(rs, g);
   const delta = day === "monday" && rs.levers?.putStrike === "delta" ? (rs.levers.deltaTarget ?? 0.2) : null;
   const v = accountValue(s, spots);
   const held = new Set(s.options.filter((x) => x.type === "put").map((x) => x.symbol));
@@ -234,6 +257,7 @@ function sellPuts(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, cands:
     if (lv?.noLeveraged && LEVERAGED.has(c.symbol)) continue;
     if ((lv?.ivMin !== undefined && (c.iv ?? -1) < lv.ivMin) || (lv?.ivMax !== undefined && (c.iv === null || c.iv > lv.ivMax))) continue;
     const fear = fearCheck(rs, c, date, locked);
+    const roc = useRoc ? rocFor(rs, c, date, off, locked) : null;
     if (fear.skip) {
       L.add("Skipped", { symbol: c.symbol, type: "put", expiration: expiry, note: `${tag}: ${fear.skip}` });
       continue;
@@ -268,6 +292,10 @@ function sellPuts(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, cands:
         : book
             .filter((q) => q.expiry <= last && q.strike < px0 && capOk(q) && realMarket(rs.rules, q) && (weekly(q, date) ?? 0) >= roc)
             .sort((a, b) => a.strike - b.strike);
+    // levers.rocTiers.fallbackDelta: a name that can't pay its target still gets a put, at about this delta
+    const fb = roc !== null ? rs.levers?.rocTiers?.fallbackDelta : undefined;
+    if (!ok.length && fb !== undefined)
+      ok.push(...book.filter((q) => q.expiry <= last && q.strike < px0 && q.delta !== null && Math.abs(q.delta) <= fb && realMarket(rs.rules, q) && (weekly(q, date) ?? 0) >= A.minWeekly).sort((a, b) => b.strike - a.strike));
     const q = ok[0];
     if (!q) {
       const note =
@@ -280,7 +308,8 @@ function sellPuts(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, cands:
     const k = q.strike;
     const per = k * 100;
     const tickerRoom = A.perTicker * v - nameExposure(s, c.symbol, spots);
-    const themeRoom = A.perTheme * v - themeExposure(s, c.theme, spots);
+    // levers.otherCap false: stocks with no known sector ("Other") don't share one theme cap
+    const themeRoom = rs.levers?.otherCap === false && c.theme === "Other" ? Infinity : A.perTheme * v - themeExposure(s, c.theme, spots);
     // the core holding (levers.core) and the hold book (levers.hold) don't count toward the target, only toward the margin cap
     const all = exposure(s, spots);
     const core = s.lots.filter(isBook).reduce((x, l) => x + l.shares * (spots[l.symbol] ?? l.mark), 0);
@@ -309,8 +338,40 @@ function sellPuts(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, cands:
       ask: q.ask,
       cash,
       position_id: id,
-      note: `${tag}; ${pct(weekly(q, date)!)} for the week, ${pct(1 - k / c.last, 1)} below the price${q.delta !== null ? `, ${Math.abs(q.delta).toFixed(2)} delta` : ""}`,
+      note: `${tag}; ${pct(weekly(q, date)!)} for the week${roc !== null ? ` (aimed for ${pct(roc, 1)})` : ""}, ${pct(1 - k / c.last, 1)} below the price${q.delta !== null ? `, ${Math.abs(q.delta).toFixed(2)} delta` : ""}`,
     });
+  }
+}
+
+/**
+ * levers.fill: after the ranked names, any buying power still under the day's target goes into puts on index funds
+ * (QQQ, SPY…), the highest strike at or under `delta` paying `minWeekly`, up to `perTicker` of the account each.
+ * Theme "fill": no theme cap. Assigned shares wheel like any other lot.
+ */
+function fillPuts(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, quotes: QuoteBook, spots: Record<string, number>, date: string, expiry: string, exposureTarget: number) {
+  const f = rs.levers?.fill;
+  if (!f) return;
+  const A = rs.ai;
+  for (const sym of f.symbols) {
+    if (s.options.some((x) => x.type === "put" && x.symbol === sym)) continue;
+    const q = (quotes[sym] ?? [])
+      .filter((x) => x.expiry <= expiry && x.delta !== null && Math.abs(x.delta) <= (f.delta ?? 0.2) && realMarket(rs.rules, x) && (weekly(x, date) ?? 0) >= (f.minWeekly ?? 0.001))
+      .sort((a, b) => b.strike - a.strike)[0];
+    if (!q) continue;
+    const v = accountValue(s, spots);
+    const all = exposure(s, spots);
+    const core = s.lots.filter(isBook).reduce((x, l) => x + l.shares * (spots[l.symbol] ?? l.mark), 0);
+    const totalRoom = Math.min(Math.min(exposureTarget, A.exposure.ceiling) * v - (all - core), o.maxLeverage * v - all);
+    const per = q.strike * 100;
+    const n = Math.floor(Math.min((f.perTicker ?? 0.5) * v - nameExposure(s, sym, spots), totalRoom) / per + 1e-9);
+    if (totalRoom < per) break;
+    if (n < 1) continue;
+    const px = sellFill(rs, q);
+    const id = L.id("o");
+    s.options.push({ id, type: "put", symbol: sym, theme: "fill", strike: q.strike, expiration: q.expiry, contracts: n, price: px, opened: date, week: s.week, setup: "Fill" });
+    const cash = px * 100 * n - o.fees * n;
+    s.cash += cash;
+    L.add("Sold put", { symbol: sym, type: "put", expiration: q.expiry, strike: q.strike, qty: n, price: px, bid: q.bid, ask: q.ask, cash, position_id: id, note: `Fill: idle buying power; ${pct(weekly(q, date)!)} for the week${q.delta !== null ? `, ${Math.abs(q.delta).toFixed(2)} delta` : ""}` });
   }
 }
 
@@ -415,6 +476,7 @@ export function monday(rs: Ruleset, o: EngineOptions, s0: RaceState, inp: Monday
   if (rs.ai.coveredCall.use && !only) sellCalls(rs, o, s, L, inp.quotes.calls, minStrike, inp.date, inp.expiry);
   const value = accountValue(s, inp.spots);
   if (!only) sellPuts(rs, o, s, L, inp.candidates, inp.quotes.puts, inp.spots, inp.date, inp.expiry, rs.ai.exposure.monday * regimeScale(rs, g), "monday", g);
+  if (!only) fillPuts(rs, o, s, L, inp.quotes.puts, inp.spots, inp.date, inp.expiry, rs.ai.exposure.monday * regimeScale(rs, g));
   swingEnter(rs, o.maxLeverage, s, L, "monday", inp.date, ranked(rs, inp.candidates), inp.spots, inp.swing);
   // levers.longs: weekly calls and puts, bought after the wheel's puts (which read the account value before the buys)
   longsBuy(rs, o.fees, s, L, inp.date, inp.longs, LEVERAGED);
@@ -490,6 +552,7 @@ export function wednesday(rs: Ruleset, o: EngineOptions, s0: RaceState, inp: Wed
   }
 
   if (rs.levers?.wedRedeploy !== false && !noOptions(rs)) sellPuts(rs, o, s, L, inp.candidates, inp.quotes.puts, inp.spots, inp.date, s.current.expiry, rs.ai.exposure.wednesday * regimeScale(rs, g), "wednesday", g);
+  if (rs.levers?.wedRedeploy !== false && !noOptions(rs)) fillPuts(rs, o, s, L, inp.quotes.puts, inp.spots, inp.date, s.current.expiry, rs.ai.exposure.wednesday * regimeScale(rs, g));
   swingEnter(rs, o.maxLeverage, s, L, "wednesday", inp.date, ranked(rs, inp.candidates), inp.spots, inp.swing);
   s.lastRun = { kind: "wednesday", at: inp.date, week: s.week };
   return { state: s, trades: L.trades, report: [] };
