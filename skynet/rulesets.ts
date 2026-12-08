@@ -67,6 +67,8 @@ export interface Levers {
   ivMax?: number;
   /** Skip candidates scoring under this. */
   minScore?: number;
+  /** Kyle's entry filters (Kayle, from his own 2026 trades): the fear meter and the hot-tape lock. */
+  fear?: FearLevers;
   /** Stop out shares at this loss from cost (0.2 = 20%) instead of the floor stop. holdUntilGreen still wins. */
   shareStop?: number;
   /** The floor stop fires only this far under the floor (0.03 = 3%). */
@@ -133,6 +135,34 @@ export interface Levers {
    * account, put back to its weight on a schedule. When set, the ruleset's own rules/ai/levers are not traded.
    */
   portfolio?: PortfolioLevers;
+}
+
+/**
+ * Kyle's entry filters (the Kayle round, 2026-12-08), from data/kyle-style/RULES-KYLE.md. IV rank is the report's
+ * (the 30-day at-the-money IV against its own last year, 0–1), as of the Friday before. Every put sale, Monday and
+ * Wednesday, checks them; a name that fails is skipped and the next one in the order gets the slot.
+ */
+export interface FearLevers {
+  /** The fear meter: puts only on names whose IV rank is at least this (0.25). A name with no rank is skipped. */
+  min?: number;
+  /**
+   * The hot-tape lock: while `symbol` (SMH) closed above its `ma`-day average the day before, no puts on names whose
+   * IV rank is under `rank` (0.25). A name with no rank is skipped while the lock is on (unless rank ≤ 0, which
+   * only marks the lock's days for `placeboWhenLocked`).
+   */
+  lock?: { symbol: string; ma: number; rank: number };
+  /**
+   * Delta caps by IV rank, e.g. [[0.5, 0.25], [0, 0.2]]: the put's |delta| is at most the cap of the first band whose
+   * rank floor the name reaches. Strikes are still picked as usual (one expected move under), so a cap only bites
+   * when that strike is nearer the money. A quote with no delta passes.
+   */
+  deltaCaps?: [number, number][];
+  /**
+   * Placebo: skip a name on a run day when a hash of the name and date (no market information) is under this share.
+   * With `placeboWhenLocked`, only while the lock's symbol is above its average (the lock's placebo).
+   */
+  placebo?: number;
+  placeboWhenLocked?: boolean;
 }
 
 /**
@@ -235,7 +265,7 @@ export const ETFS: string[] = [
   "XLU", "XLV", "XLY", "XME", "XOP", "XRT", "YANG", "YINN", "ZSL"
 ];
 
-export const USED_NAMES = ["Kindred", "Nasus", "Azir", "Veigar", "Talon", "Zed", "Braum", "Ornn", "Jhin", "Xayah", "Zilean", "Lux", "Taric", "Ashe", "Varus", "Shen", "Nautilus", "Seraphine", "Sivir"]; // Sivir: renamed Seraphine before use (Kyle, Nov 30) // Nautilus: the TSLA covered-call rule in skynet/cc-study.ts (a study, not an engine ruleset)
+export const USED_NAMES = ["Kindred", "Nasus", "Azir", "Veigar", "Talon", "Zed", "Braum", "Ornn", "Jhin", "Xayah", "Zilean", "Lux", "Taric", "Ashe", "Varus", "Shen", "Nautilus", "Seraphine", "Sivir", "Kayle"]; // Sivir: renamed Seraphine before use (Kyle, Nov 30) // Nautilus: the TSLA covered-call rule in skynet/cc-study.ts (a study, not an engine ruleset)
 
 /** The first Skynet ruleset: the live RULES and AI as of RULES_VERSION 2026.11.16.1, unchanged. */
 export const KINDRED: Ruleset = {
@@ -641,7 +671,28 @@ export const SERAPHINE: Ruleset = {
   },
 };
 
-export const RULESETS: Record<string, Ruleset> = { kindred: KINDRED, "kindred-roc1": KINDRED_ROC1, nasus: NASUS, azir: AZIR, veigar: VEIGAR, talon: TALON, zed: ZED, braum: BRAUM, ornn: ORNN, jhin: JHIN, xayah: XAYAH, zilean: ZILEAN, lux: LUX, taric: TARIC, ashe: ASHE, varus: VARUS, shen: SHEN, seraphine: SERAPHINE };
+/**
+ * Kayle: Azir with Kyle's two entry filters from his own 2026 trades (the Kayle round, 2026-12-08; RULES-KYLE.md, local).
+ * The fear meter: puts only on names whose IV rank (30-day at-the-money IV against its own last year) is 0.25 or more;
+ * 0.5+ is A-grade (|delta| up to 0.25), the rest |delta| 0.20 or less. The hot-tape lock: while SMH closed above its
+ * 50-day, no puts on names with IV rank under 0.25 (the fear meter already covers it; kept so the ruleset reads like
+ * his). Both were found on the same trades they explain. On 2018–2025 (11 lists) each did no better than skipping
+ * the same share of names at random: they leave the account in cash more often, which costs return against Azir.
+ * Skynet never sells on Thursday, so his "no Thursday puts expiring that week" rule has nothing to change.
+ */
+export const KAYLE: Ruleset = {
+  ...AZIR,
+  name: "Kayle",
+  parent: "Azir",
+  created: "2026-12-08",
+  note: "Azir + Kyle's fear meter (puts only at IV rank 0.25+, delta ≤ 0.20, ≤ 0.25 at rank 0.5+) + hot-tape lock (SMH over its 50-day: no puts under IV rank 0.25).",
+  levers: {
+    ...AZIR.levers,
+    fear: { min: 0.25, lock: { symbol: "SMH", ma: 50, rank: 0.25 }, deltaCaps: [[0.5, 0.25], [0, 0.2]] },
+  },
+};
+
+export const RULESETS: Record<string, Ruleset> = { kindred: KINDRED, "kindred-roc1": KINDRED_ROC1, nasus: NASUS, azir: AZIR, veigar: VEIGAR, talon: TALON, zed: ZED, braum: BRAUM, ornn: ORNN, jhin: JHIN, xayah: XAYAH, zilean: ZILEAN, lux: LUX, taric: TARIC, ashe: ASHE, varus: VARUS, shen: SHEN, seraphine: SERAPHINE, kayle: KAYLE };
 
 export function getRuleset(name: string): Ruleset {
   const r = RULESETS[name.toLowerCase()];

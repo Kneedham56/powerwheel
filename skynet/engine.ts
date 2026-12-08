@@ -33,7 +33,7 @@ import {
   type WeekRow,
 } from "../src/lib/race";
 import { daysTo, midOf, rel, type Bar, type OptionQuote } from "../src/lib/rules";
-import { inNeverSellZone, realMarket, stage, techAt, trendQualifies } from "./logic";
+import { hashRand, inNeverSellZone, realMarket, stage, techAt, trendQualifies } from "./logic";
 import type { Ruleset } from "./rulesets";
 import { HOLD, holdOf, holdStep, type HoldInput } from "./hold";
 import { longsBuy, longsMid, longsOf, longsSettle, type LongMidInput, type LongMondayInput } from "./longs";
@@ -62,6 +62,29 @@ export interface Regime {
   vix: number | null;
   /** that day's closes for the core symbols (SPY, QQQ) */
   px: Record<string, number>;
+  /** levers.fear.lock: the lock symbol's closes (SMH), oldest first, through the last close before the run */
+  locks?: Record<string, number[]>;
+}
+
+/** levers.fear.lock: is the hot-tape lock on (the symbol's last close above its N-day average)? */
+export function lockOn(rs: Ruleset, g?: Regime): boolean {
+  const k = rs.levers?.fear?.lock;
+  const c = k && g?.locks?.[k.symbol];
+  if (!k || !c || c.length < k.ma) return false;
+  return c.at(-1)! > c.slice(-k.ma).reduce((a, b) => a + b, 0) / k.ma;
+}
+
+/** levers.fear: why a candidate may not get a put today (null = it may), and its delta cap. */
+function fearCheck(rs: Ruleset, c: CandidateRow, date: string, locked: boolean): { skip: string | null; cap: number | null } {
+  const f = rs.levers?.fear;
+  if (!f) return { skip: null, cap: null };
+  const r = c.iv_rank ?? null;
+  const shown = r === null ? "none" : r.toFixed(2);
+  if (f.min !== undefined && (r === null || r < f.min)) return { skip: `fear meter: IV rank ${shown} under ${f.min}`, cap: null };
+  if (f.lock && locked && (r === null ? f.lock.rank > 0 : r < f.lock.rank)) return { skip: `hot-tape lock: ${f.lock.symbol} over its ${f.lock.ma}-day, IV rank ${shown} under ${f.lock.rank}`, cap: null };
+  if (f.placebo !== undefined && (!f.placeboWhenLocked || locked) && hashRand(c.symbol, `${date}|fear`) < f.placebo) return { skip: "placebo: random skip", cap: null };
+  const band = f.deltaCaps?.find(([floor]) => (r ?? -1) >= floor);
+  return { skip: null, cap: band ? band[1] : null };
 }
 
 /** The theme of the core holding (levers.core): never covered, never stopped, sold only when risk-off. */
@@ -196,8 +219,9 @@ function dteTarget(rs: Ruleset, c: CandidateRow, date: string, exp: string) {
   return c.last - moves * c.exp_move * Math.sqrt((daysTo(date, exp) + 1) / 5);
 }
 
-function sellPuts(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, cands: CandidateRow[], quotes: QuoteBook, spots: Record<string, number>, date: string, expiry: string, exposureTarget: number, day: "monday" | "wednesday") {
+function sellPuts(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, cands: CandidateRow[], quotes: QuoteBook, spots: Record<string, number>, date: string, expiry: string, exposureTarget: number, day: "monday" | "wednesday", g?: Regime) {
   const A = rs.ai;
+  const locked = lockOn(rs, g);
   const roc = day === "monday" && rs.levers?.putStrike === "roc" ? (rs.levers.rocTarget ?? 0.01) : null;
   const delta = day === "monday" && rs.levers?.putStrike === "delta" ? (rs.levers.deltaTarget ?? 0.2) : null;
   const v = accountValue(s, spots);
@@ -209,6 +233,12 @@ function sellPuts(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, cands:
     if (lv?.minScore !== undefined && (c.score ?? 0) < lv.minScore) continue;
     if (lv?.noLeveraged && LEVERAGED.has(c.symbol)) continue;
     if ((lv?.ivMin !== undefined && (c.iv ?? -1) < lv.ivMin) || (lv?.ivMax !== undefined && (c.iv === null || c.iv > lv.ivMax))) continue;
+    const fear = fearCheck(rs, c, date, locked);
+    if (fear.skip) {
+      L.add("Skipped", { symbol: c.symbol, type: "put", expiration: expiry, note: `${tag}: ${fear.skip}` });
+      continue;
+    }
+    const capOk = (q: OptionQuote) => fear.cap === null || q.delta === null || Math.abs(q.delta) <= fear.cap + 1e-9;
     let book = quotes[c.symbol];
     if (book === undefined) continue;
     // levers.dte: one expiry per name, the nearest to the target days; every sale below may then use it
@@ -229,14 +259,14 @@ function sellPuts(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, cands:
     const ok =
       delta !== null
         ? book
-            .filter((q) => q.expiry <= last && q.strike < px0 && q.delta !== null && Math.abs(q.delta) <= delta && realMarket(rs.rules, q) && (weekly(q, date) ?? 0) >= A.minWeekly)
+            .filter((q) => q.expiry <= last && q.strike < px0 && q.delta !== null && Math.abs(q.delta) <= delta && capOk(q) && realMarket(rs.rules, q) && (weekly(q, date) ?? 0) >= A.minWeekly)
             .sort((a, b) => b.strike - a.strike)
         : roc === null
         ? book
-            .filter((q) => q.expiry <= last && q.strike <= target + 1e-9 && realMarket(rs.rules, q) && (weekly(q, date) ?? 0) >= A.minWeekly)
+            .filter((q) => q.expiry <= last && q.strike <= target + 1e-9 && capOk(q) && realMarket(rs.rules, q) && (weekly(q, date) ?? 0) >= A.minWeekly)
             .sort((a, b) => b.strike - a.strike)
         : book
-            .filter((q) => q.expiry <= last && q.strike < px0 && realMarket(rs.rules, q) && (weekly(q, date) ?? 0) >= roc)
+            .filter((q) => q.expiry <= last && q.strike < px0 && capOk(q) && realMarket(rs.rules, q) && (weekly(q, date) ?? 0) >= roc)
             .sort((a, b) => a.strike - b.strike);
     const q = ok[0];
     if (!q) {
@@ -384,7 +414,7 @@ export function monday(rs: Ruleset, o: EngineOptions, s0: RaceState, inp: Monday
   holdStep(rs, o.maxLeverage, s, L, inp.date, inp.hold, LEVERAGED);
   if (rs.ai.coveredCall.use && !only) sellCalls(rs, o, s, L, inp.quotes.calls, minStrike, inp.date, inp.expiry);
   const value = accountValue(s, inp.spots);
-  if (!only) sellPuts(rs, o, s, L, inp.candidates, inp.quotes.puts, inp.spots, inp.date, inp.expiry, rs.ai.exposure.monday * regimeScale(rs, g), "monday");
+  if (!only) sellPuts(rs, o, s, L, inp.candidates, inp.quotes.puts, inp.spots, inp.date, inp.expiry, rs.ai.exposure.monday * regimeScale(rs, g), "monday", g);
   swingEnter(rs, o.maxLeverage, s, L, "monday", inp.date, ranked(rs, inp.candidates), inp.spots, inp.swing);
   // levers.longs: weekly calls and puts, bought after the wheel's puts (which read the account value before the buys)
   longsBuy(rs, o.fees, s, L, inp.date, inp.longs, LEVERAGED);
@@ -459,7 +489,7 @@ export function wednesday(rs: Ruleset, o: EngineOptions, s0: RaceState, inp: Wed
     }
   }
 
-  if (rs.levers?.wedRedeploy !== false && !noOptions(rs)) sellPuts(rs, o, s, L, inp.candidates, inp.quotes.puts, inp.spots, inp.date, s.current.expiry, rs.ai.exposure.wednesday * regimeScale(rs, g), "wednesday");
+  if (rs.levers?.wedRedeploy !== false && !noOptions(rs)) sellPuts(rs, o, s, L, inp.candidates, inp.quotes.puts, inp.spots, inp.date, s.current.expiry, rs.ai.exposure.wednesday * regimeScale(rs, g), "wednesday", g);
   swingEnter(rs, o.maxLeverage, s, L, "wednesday", inp.date, ranked(rs, inp.candidates), inp.spots, inp.swing);
   s.lastRun = { kind: "wednesday", at: inp.date, week: s.week };
   return { state: s, trades: L.trades, report: [] };

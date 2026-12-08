@@ -274,7 +274,7 @@ export interface RotationRow {
 
 /** Features the prep levers read (rulesets.ts PrepLevers). Missing inputs leave a feature out. */
 /** A per-name, per-date number in [0, 1) with no market information (a placebo filter or bonus). */
-function hashRand(symbol: string, date: string) {
+export function hashRand(symbol: string, date: string) {
   let h = 2166136261;
   for (const ch of `${symbol}|${date}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
   return (Math.imul(h ^ (h >>> 15), 2246822519) >>> 0) / 2 ** 32;
