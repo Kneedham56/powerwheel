@@ -178,6 +178,8 @@ async function simulateMany(feed: Feed, runs: { impl: Impl; rs: Ruleset }[], o: 
     interest: 0,
   }));
   const rules = [...new Map(rr.map((r) => [r.key, r.rs.rules])).values()];
+  const lockSyms = [...new Set(rr.flatMap((r) => (r.rs.levers?.fear?.lock ? [r.rs.levers.fear.lock.symbol] : [])))];
+  await feed.loadBars(lockSyms);
   let lastFriday = weeks[first - 1].last;
 
   // IV history for every week's last day (the Sunday report reads Friday's), from a year before the start
@@ -296,7 +298,13 @@ async function simulateMany(feed: Feed, runs: { impl: Impl; rs: Ruleset }[], o: 
     const days = (Date.parse(w.last) - Date.parse(lastFriday)) / 864e5;
     const spy = feed.close("SPY", w.last)!;
     // the market as of the close before each run (no look-ahead)
-    const regimeAt = (date: string): Regime => ({ spy: (feed.barsAsOf("SPY", date, { strict: true, n: 250 }) ?? []).map((b) => b.close), vix: feed.asOf(feed.vix, addDays(date, -1)) ?? null, px: Object.fromEntries(["SPY", "QQQ"].map((x) => [x, feed.close(x, date)]).filter(([, c]) => c !== undefined)) });
+    const regimeAt = (date: string): Regime => ({
+      spy: (feed.barsAsOf("SPY", date, { strict: true, n: 250 }) ?? []).map((b) => b.close),
+      vix: feed.asOf(feed.vix, addDays(date, -1)) ?? null,
+      px: Object.fromEntries(["SPY", "QQQ"].map((x) => [x, feed.close(x, date)]).filter(([, c]) => c !== undefined)),
+      // levers.fear.lock: the lock symbols' closes through the day before
+      locks: Object.fromEntries(lockSyms.map((x) => [x, (feed.barsAsOf(x, date, { strict: true, n: 250 }) ?? []).map((b) => b.close)])),
+    });
     // the Friday decide rule's inputs: bars, today's and next week's quotes for the options in the money at the close
     const fridayInputs = (rs: Ruleset, st: RaceState, date: string, closes: Record<string, number>): FridayDecideInput => {
       const itm = st.options.filter((x) => x.expiration <= date && closes[x.symbol] !== undefined && (x.type === "put" ? closes[x.symbol] < x.strike : closes[x.symbol] > x.strike));
