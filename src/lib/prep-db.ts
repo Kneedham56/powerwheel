@@ -20,11 +20,25 @@ export interface LogRow {
   roc: number | null;
 }
 
+/** Kyle's picks as logged and settled (kyle_pick_log, migration 0007). */
+export interface KyleLogRow {
+  week_of: string;
+  symbol: string;
+  tier: string;
+  target: number;
+  strike: number;
+  expiration: string;
+  premium: number;
+  outcome: "expired" | "assigned" | null;
+  pnl: number | null;
+  roc: number | null;
+}
+
 /** The Sunday report for a week (latest when none given), its Wednesday check, the week list and the pick log. */
 export async function loadPrep(week?: string) {
   await connection();
   const client = createAdminClient();
-  const empty = { sunday: null, wednesday: null, weeks: [] as string[], log: [] as LogRow[] };
+  const empty = { sunday: null, wednesday: null, weeks: [] as string[], log: [] as LogRow[], kyleLog: [] as KyleLogRow[] };
 
   const weeksRes = await client.from("prep_reports").select("week_of").eq("kind", "sunday").order("week_of", { ascending: false }).limit(52);
   if (weeksRes.error) return empty; // tables not set up yet (e.g. the demo database)
@@ -32,11 +46,21 @@ export async function loadPrep(week?: string) {
   const target = week && weeks.includes(week) ? week : weeks[0];
   if (!target) return { ...empty, weeks };
 
-  const [s, w, l] = await Promise.all([
+  const [s, w, l, k] = await Promise.all([
     client.from("prep_reports").select("data").eq("kind", "sunday").eq("week_of", target).single(),
     client.from("prep_reports").select("data").eq("kind", "wednesday").eq("week_of", target).maybeSingle(),
     client.from("pick_log").select("*").order("week_of", { ascending: false }).limit(500),
+    client.from("kyle_pick_log").select("week_of, symbol, tier, target, strike, expiration, premium, outcome, pnl, roc").order("week_of", { ascending: false }).limit(500),
   ]);
+  // the table may not exist yet (migration 0007): then there's simply no Kyle log
+  const kyleLog = (k.error ? [] : (k.data ?? [])).map((r) => ({
+    ...r,
+    target: Number(r.target),
+    strike: Number(r.strike),
+    premium: Number(r.premium),
+    pnl: r.pnl === null ? null : Number(r.pnl),
+    roc: r.roc === null ? null : Number(r.roc),
+  })) as KyleLogRow[];
   const log = (l.data ?? []).map((r) => ({
     ...r,
     strike: Number(r.strike),
@@ -51,6 +75,7 @@ export async function loadPrep(week?: string) {
     wednesday: (w.data?.data as WednesdayReport) ?? null,
     weeks,
     log,
+    kyleLog,
   };
 }
 

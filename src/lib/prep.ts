@@ -38,6 +38,7 @@ import {
   type Tech,
 } from "./rules";
 import { factSheet, levelsToQuote, type FactCheck, type FactSheet } from "./prep-check";
+import { buildKyle, kyleWednesday, mergeQuotes, type KyleMidweek, type KyleReport, type KyleTier } from "./kyle-picks";
 
 // ---------------------------------------------------------------------------
 // fixed parts of the report
@@ -161,6 +162,11 @@ export interface SundayInputs {
   earnings: EarningsEvent[];
   quotes: Record<string, OptionQuote[]>;
   narrative: SundayNarrative;
+  /**
+   * Extra put quotes for Kyle's picks (src/lib/kyle-picks.ts). When given (even {}), the report gets a `kyle` list
+   * built from these plus `quotes`. The live candidates and picks never see them, so they can't change.
+   */
+  kyleQuotes?: Record<string, OptionQuote[]>;
 }
 
 // ---------------------------------------------------------------------------
@@ -300,6 +306,8 @@ export interface Brief {
   danger: (WatchLevel & { gap: number | null })[]; // gap: how far the last close is from the line (+ = on the good side)
   dates: { date: string; time: string; title: string; kind: CalendarItem["kind"] }[];
   changes: { name: string; from: Quadrant; to: Quadrant }[];
+  // added 2026-12-11: Kyle's picks, the second list (older reports don't have it)
+  kyle?: { symbol: string; strike: number; tier: KyleTier; roc: number; otm: number; delta: number | null; cushion_em: number | null; earnings: string | null }[];
 }
 
 export interface SundayReport {
@@ -323,6 +331,8 @@ export interface SundayReport {
   facts?: FactSheet; // the market numbers the narrative may quote
   brief?: Brief;
   fact_check?: FactCheck; // set by scripts/prep.ts when the report is saved
+  // added 2026-12-11: Kyle's picks, a second list beside `picks` (src/lib/kyle-picks.ts); never read by the race or the bots
+  kyle?: KyleReport;
 }
 
 export interface WednesdayReport {
@@ -340,6 +350,7 @@ export interface WednesdayReport {
   tech_bottom: Check[];
   movers: { symbol: string; since_sunday: number }[];
   calendar: CalendarItem[];
+  kyle_picks?: KyleMidweek[]; // added 2026-12-11: Sunday's Kyle list, checked against Tuesday's close
 }
 
 // ---------------------------------------------------------------------------
@@ -667,6 +678,21 @@ export function buildSunday(inp: SundayInputs): SundayReport {
   const tech_bottom = techBottom(bars, rotation);
   const facts = factSheet(bars, inp.vix, [...new Set(watch_levels.map((l) => l.symbol))]);
 
+  // Kyle's picks: built last, from copies of the inputs, after the live picks are final
+  const kyle = inp.kyleQuotes
+    ? buildKyle({
+        runDate: inp.runDate,
+        expiry,
+        bars,
+        meta,
+        watchlist: inp.watchlist,
+        scanSymbols: inp.scanSymbols,
+        earnings: inp.earnings,
+        quotes: mergeQuotes(inp.quotes, inp.kyleQuotes),
+        livePicks: picks.map((p) => p.symbol),
+      })
+    : undefined;
+
   return {
     kind: "sunday",
     week_of: weekOf(inp.runDate),
@@ -685,11 +711,12 @@ export function buildSunday(inp: SundayInputs): SundayReport {
     watch_levels,
     calendar,
     facts,
-    brief: buildBrief({ narrative: inp.narrative, rotation, picks, candidates, tech_bottom, watch_levels, calendar, expiry }),
+    brief: buildBrief({ narrative: inp.narrative, rotation, picks, candidates, tech_bottom, watch_levels, calendar, expiry, kyle }),
+    ...(kyle ? { kyle } : {}),
   };
 }
 
-type BriefInputs = { [K in "narrative" | "rotation" | "picks" | "candidates" | "tech_bottom" | "watch_levels" | "calendar" | "expiry"]: SundayReport[K] };
+type BriefInputs = { [K in "narrative" | "rotation" | "picks" | "candidates" | "tech_bottom" | "watch_levels" | "calendar" | "expiry"]: SundayReport[K] } & { kyle?: KyleReport };
 
 /** The 30-second version: the narrative's brief where it has one, the data for the rest. */
 export function buildBrief(r: BriefInputs): Brief {
@@ -722,12 +749,17 @@ export function buildBrief(r: BriefInputs): Brief {
     danger: chosen.map((l) => ({ ...l, gap: l.last === null ? null : (l.good_when === "above" ? l.last / l.level : l.level / l.last) - 1 })),
     dates: r.calendar.filter((c) => c.importance === "high" || (c.watchlist && c.kind === "earnings")).map((c) => ({ date: c.date, time: c.time, title: c.title, kind: c.kind })),
     changes: r.rotation.filter((x) => x.quadrant_week_ago && x.quadrant_week_ago !== x.quadrant).map((x) => ({ name: x.name, from: x.quadrant_week_ago!, to: x.quadrant })),
+    ...(r.kyle
+      ? {
+          kyle: r.kyle.picks.map((p) => ({ symbol: p.symbol, strike: p.level.strike, tier: p.tier, roc: p.level.roc, otm: p.level.otm, delta: p.level.delta, cushion_em: p.level.cushion_em, earnings: p.earnings })),
+        }
+      : {}),
   };
 }
 
 /** The candidates worth quoting options for, best first (premium unknown yet, so scored on IV rank). */
 export function quotePlan(inp: Omit<SundayInputs, "quotes" | "narrative">, limit = 15) {
-  const report = buildSunday({ ...inp, quotes: {}, narrative: emptyNarrative() });
+  const report = buildSunday({ ...inp, quotes: {}, narrative: emptyNarrative(), kyleQuotes: undefined });
   const days = daysTo(inp.runDate, report.expiry);
   const spy = techAt(inp.bars.SPY)!;
   const spyTarget = spy.last - (expectedMove(spy, inp.meta.SPY?.iv ?? null, days) ?? 0);
@@ -803,6 +835,7 @@ export function wednesdaySymbols(sunday: SundayReport) {
       ...Object.keys(FUNDS),
       ...sunday.watch_levels.map((l) => l.symbol),
       ...sunday.picks.map((p) => p.symbol),
+      ...(sunday.kyle?.picks ?? []).map((p) => p.symbol),
       ...sunday.candidates.filter((c) => c.source === "Watchlist").map((c) => c.symbol),
     ]),
   ];
@@ -880,6 +913,7 @@ export function buildWednesday(inp: WednesdayInputs): WednesdayReport {
     tech_bottom: techBottom(bars, rotationNow),
     movers,
     calendar,
+    ...(sunday.kyle ? { kyle_picks: kyleWednesday(sunday.kyle, bars) } : {}),
   };
 }
 
@@ -893,6 +927,7 @@ export function wednesdayContext(r: WednesdayReport) {
     movers: r.movers.map((m) => `${m.symbol} ${pctStr(m.since_sunday)}`),
     tech_bottom: r.tech_bottom.map((c) => `${c.pass ? "✓" : "✗"} ${c.label}`),
     calendar_left: r.calendar.map((c) => `${dayLabel(c.date)} ${c.time} ${c.title}`),
+    ...(r.kyle_picks ? { kyle_picks: r.kyle_picks.map((p) => `${p.symbol} ${p.strike}p: last ${p.last?.toFixed(2) ?? "—"}, ${p.status}`) } : {}),
   };
 }
 

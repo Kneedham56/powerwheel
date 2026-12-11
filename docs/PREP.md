@@ -42,13 +42,14 @@ repo; anyone can also run it by hand. The numbers come from [`src/lib/rules.ts`]
      "universe_scan": "universe.json",
      "earnings": ["<earnings file>"],
      "options": ["quotes.json"],
+     "kyle_options": ["kyle_quotes.json"],
      "narrative": "narrative.json",
      "review": "review.json"
    }
    ```
 
    `run_date` is today. Add `"through": "YYYY-MM-DD"` (the last close) when running on a trading day, so a
-   half-finished bar isn't used. You can list `quotes.json`, `narrative.json` and `review.json` now: files that don't
+   half-finished bar isn't used. You can list `quotes.json`, `kyle_quotes.json`, `narrative.json` and `review.json` now: files that don't
    exist yet are ignored until they do.
 6. **Option quotes.** `npm run prep -- quote-plan manifest.json` lists up to 16 symbols (SPY last, for the baseline)
    with the expiry and a strike window (`min_strike` to `target_strike`). Always use helper agents for this (a few
@@ -61,6 +62,13 @@ repo; anyone can also run it by hand. The numbers come from [`src/lib/rules.ts`]
    ```json
    { "XLV": [{ "strike": 178, "expiry": "2026-11-20", "bid": 0.52, "ask": 0.56, "mark": 0.54, "delta": -0.16, "iv": 0.19, "open_interest": 812 }] }
    ```
+
+   **Kyle's picks.** The same output has a `kyle.symbols` list (up to 18 names, CORE first) with its own
+   `min_strike` to `max_strike` window, usually further out than the top picks'. Quote them the same way, at the same
+   expiry: every listed put in the window, at most 12 per symbol spread evenly (keep the highest and the lowest).
+   Save them in a separate `kyle_quotes.json` (same shape), listed under `kyle_options`. Keep the two files apart:
+   the top picks only ever read `quotes.json`, so Kyle's quotes can't change them. If time is short, skip this
+   step: the report still builds, and Kyle's list uses whatever `quotes.json` has.
 
 7. **Context.** `npm run prep -- context manifest.json` prints the facts the narrative must match: index moves,
    this week's quadrant changes, the watchlist's stages, the picks and last week's logged results.
@@ -154,13 +162,44 @@ repo; anyone can also run it by hand. The numbers come from [`src/lib/rules.ts`]
     that didn't write the report, with the reviewer prompt in [PREP-FACTCHECK.md](PREP-FACTCHECK.md). Fix what it
     gets right, rebuild with `--dry-run`, and write `review.json`:
     `{"verdict": "one story", "summary": "One or two sentences.", "fixed": ["..."], "open": ["what you left and why"]}`.
-12. **Save.** `npm run prep -- build manifest.json` (no `--dry-run`). It settles last week's logged picks, saves the
-    report with its fact-check and logs this week's picks. It refuses to save with fact-check errors; `--force`
+12. **Save.** `npm run prep -- build manifest.json` (no `--dry-run`). It settles last week's logged picks (both
+    lists), saves the report with its fact-check and logs this week's picks (`pick_log`) and Kyle's picks
+    (`kyle_pick_log`). It refuses to save with fact-check errors; `--force`
     saves anyway and shows them on the page, so use it only for a check you're sure is wrong, and say so in the
     final message.
 13. **Report.** Finish with a short message (it goes to a phone): the headline, the top picks with strike and premium,
+    Kyle's picks (strike, % out, pay a week, tier),
     the 2 or 3 biggest calendar items, the fact-check line (numbers checked, errors, warnings, reviewer verdict) and
     anything that failed.
+
+## Kyle's picks
+
+A second list beside the top picks, never instead of them, for how Kyle actually wins: names that move, sold far out
+for real premium. The top picks, their scoring, `pick_log`, the AI-vs-Kyle race and the Skynet bots don't read it.
+Code: [`src/lib/kyle-picks.ts`](../src/lib/kyle-picks.ts) (pure, its own version tag `KYLE-…`, not `RULES_VERSION`);
+it doesn't touch `docs/RULES.md` or `src/lib/rules.ts`, only borrows their indicator math.
+
+- **Pay targets** (premium ÷ strike, per weekly put): **0.8%** by default, **1%+** on a top-tier setup, **0.6%** for a
+  safe week.
+- **The strike:** for each name, the furthest-out put that still pays the target, with a real market (live rules'
+  test), at **delta 0.20 or less** (0.25 for the 1% strike on a top-tier setup), never within 1 ATR under the 20-day
+  low (the floor danger zone). Shown with its % out of the money, delta, and cushion in expected moves (one week, from
+  the 30-day IV) and ATRs.
+- **Ranking:** by the cushion, in expected moves, of the 0.8% strike. The further out a name can be sold and still
+  pay 0.8%, the better. Top 5, at most 2 per sector.
+- **Drops off by itself:** a name that can only pay near the money (low-IV defensives such as KO or JNJ: 0.8% needs a
+  strike only about 1% out, at delta 0.3 or more). Names that pay 0.6% but not 0.8% at delta 0.20 are listed as safe-week
+  only, under the top 5.
+- **Names:** CORE watchlist names (any size) and $20B+ stocks from the watchlist and the scan; no sector funds, no
+  small speculative names off CORE. "Quality" = CORE or $100B+.
+- **Top-tier setup:** a quality name 25%+ off its 20-day high, or chips (SMH) under their 50-day.
+- **Earnings before Friday are allowed** (Kyle's spinoff rules prefer them on quality names) and flagged.
+- **Grading:** the top 5 go to `kyle_pick_log` (migration 0007) and settle at expiry like `pick_log`. The page shows
+  the running count under the list. Wednesday's check shows how each is doing against Tuesday's close.
+- **Caveat (keep it in view):** in Skynet's 2018 to 2025 backtests a fixed 1%-a-week target lost to Azir's
+  distance-based strike on all 11 stock lists (`data/kyle-style/SKYNET-TEST.md`, round 2): higher-paying names carry
+  more risk, not more edge. That's why the list ranks by cushion, caps delta and filters names instead of chasing
+  premium. Judge it over 8 to 12 weeks against the top picks.
 
 ## Wednesday
 
@@ -168,7 +207,7 @@ Run Wednesday morning before the open (the routine fires at 5am Pacific), so it'
 are through Tuesday's close.
 
 1. `npm run prep -- wed-symbols` prints the batches (indices, every rotation fund, the watch-level symbols, Sunday's
-   picks and the watchlist). Fetch daily bars for each batch as on Sunday.
+   picks, Kyle's picks and the watchlist). Fetch daily bars for each batch as on Sunday.
 2. Write `wed.json`: `{"run_date": "YYYY-MM-DD", "through": "YYYY-MM-DD", "daily": [...files], "narrative": "wed-narrative.json"}`.
    `run_date` is today (Wednesday); `through` is the last close (Tuesday, or earlier after a holiday), so a premarket
    bar for today isn't used.
