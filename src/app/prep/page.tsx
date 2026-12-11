@@ -815,7 +815,7 @@ function Watchlist({ rows, read, kyle }: { rows: CandidateRow[]; read: string; k
       title="Watchlist"
       note={
         kyle
-          ? "The watchlist plus any scan name or fund that qualifies as a pick this week, ranked by score. Names that can't be a pick this week keep their put call and sit below. The columns after Last are Kyle's strike: the furthest-out put paying his target, or what 0.8% would take when it's too close (~ = estimated from the 30-day IV)."
+          ? "The watchlist plus any scan name or fund that qualifies as a pick this week, ranked by score. Names that can't be a pick this week keep their put call and sit below. The columns after Last are Kyle's strike: the furthest-out put paying his target, or what 0.8% would take when it's too close (≈ = estimated from the 30-day IV, when no quoted strike pays)."
           : "The watchlist plus any scan name or fund that qualifies as a pick this week, ranked by score. Names that can't be a pick this week keep their put call and sit below."
       }
     >
