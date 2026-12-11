@@ -119,8 +119,9 @@ export interface Levers {
    */
   fridayRollCalls?: boolean;
   /**
-   * The most times one put may be rolled by the Friday decide rule (Kyle's live rule: one roll per trade, then
-   * close). A put that would roll again is bought back instead. Missing = no limit (what fridayDecide always did).
+   * The most times one put may be rolled by the Friday decide rule (the live rules had "one roll per trade, then close"
+   * until 2026.12.11). A put that would roll again is bought back instead. Missing = no limit (what fridayDecide always
+   * did). On 2018–2026, 0, 1, 2, 3 and unlimited were within noise of each other, so Kyle dropped the live limit.
    */
   maxRolls?: number;
   /** Kyle's picks (src/lib/kyle-picks.ts) as the Sunday list: names and strikes from his list (skynet/kyle.ts). */

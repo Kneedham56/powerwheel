@@ -173,7 +173,8 @@ async function simulateMany(feed: Feed, runs: { impl: Impl; rs: Ruleset }[], o: 
   const rr: Run[] = runs.map(({ impl, rs }) => ({
     impl,
     rs,
-    key: `${impl.label === "src/lib" ? "live" : "skynet"}:${JSON.stringify(rs.rules)}:${JSON.stringify(rs.levers?.prep ?? null)}`,
+    // the Sunday report is shared by runs with the same rules and report levers (levers.kyle swaps the list)
+    key: `${impl.label === "src/lib" ? "live" : "skynet"}:${JSON.stringify(rs.rules)}:${JSON.stringify(rs.levers?.prep ?? null)}:${JSON.stringify(rs.levers?.kyle ?? null)}`,
     state: newState(o.capital, weeks[first].entry, o.capital),
     trades: [],
     rows: [],
