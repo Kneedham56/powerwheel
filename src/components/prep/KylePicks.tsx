@@ -198,7 +198,7 @@ export function KyleCells({ k, symbol }: { k: KyleReport; symbol: string }) {
         <td className="px-2 py-1.5">
           <Pill cls={TIER[row.tier].cls}>{TIER[row.tier].label}</Pill>
         </td>
-        <td className="max-w-56 px-2 py-1.5 text-xs">
+        <td className="whitespace-nowrap px-2 py-1.5 text-xs">
           {notes.map((n) => (
             <div key={n} className={n.startsWith("Earnings") ? "text-accent" : n.startsWith("Flush") || n.startsWith("Chips") ? "text-gain" : "text-amber-600 dark:text-amber-400"}>
               {n}
@@ -210,7 +210,7 @@ export function KyleCells({ k, symbol }: { k: KyleReport; symbol: string }) {
   }
   const d = k.dropped.find((x) => x.symbol === symbol);
   const n = d?.need;
-  const est = n?.estimated ? "~" : "";
+  const est = n?.estimated ? "≈" : "";
   // "too close": the strike that pays 0.8% is over the delta cap; an estimate under the cap only lacked quotes
   const tooClose = !!n && (n.delta ?? 0) > KYLE.maxDelta.base;
   const tone = tooClose ? "text-loss" : "text-muted";
@@ -222,10 +222,8 @@ export function KyleCells({ k, symbol }: { k: KyleReport; symbol: string }) {
       <td className={`${td} ${tone}`}>{n ? `${est}${pctU(n.otm)}` : "—"}</td>
       <td className={`${td} ${tone}`}>{n?.delta === null || !n ? "—" : `${est}${n.delta.toFixed(2)}`}</td>
       <td className={`${td} ${tone}`}>{n?.cushion_em === null || !n ? "—" : `${est}${n.cushion_em.toFixed(1)}`}</td>
-      <td className="px-2 py-1.5">
-        <Pill cls={tooClose ? "bg-loss/15 text-loss" : undefined}>{label}</Pill>
-      </td>
-      <td className="max-w-56 px-2 py-1.5 text-xs text-muted">{d ? (d.kind === "out" || d.kind === "history" ? d.reason : n?.estimated ? "Estimated from the 30-day IV" : "") : ""}</td>
+      <td className="px-2 py-1.5">{d ? <Pill cls={tooClose ? "bg-loss/15 text-loss" : undefined}>{label}</Pill> : <span className="text-muted">—</span>}</td>
+      <td className="max-w-56 px-2 py-1.5 text-xs text-muted">{d && (d.kind === "out" || d.kind === "history") ? d.reason : n?.estimated ? "est." : ""}</td>
     </>
   );
 }
