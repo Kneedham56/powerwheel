@@ -4,10 +4,10 @@ import type { ReactNode } from "react";
 import { param } from "@/components/ui";
 import { Sparkline } from "@/components/prep/Sparkline";
 import { loadPrep, type LogRow, loadSkynetPicks, type SkynetPicks } from "@/lib/prep-db";
-import { buildBrief, type Brief, type CalendarItem, type CandidateRow, type Check, type SundayReport, type WatchLevel, type WednesdayReport } from "@/lib/prep";
+import { buildBrief, type Brief, type CalendarItem, type Check, type SundayReport, type WatchLevel, type WednesdayReport } from "@/lib/prep";
 import { errorsOf, warningsOf, type FactCheck } from "@/lib/prep-check";
 import { dayLabel } from "@/lib/rules";
-import { KylePicks, KyleCells, KYLE_COLUMNS } from "@/components/prep/KylePicks";
+import { KylePicks } from "@/components/prep/KylePicks";
 
 // Public page: market and watchlist data only (see proxy.ts). Nothing here may describe an account.
 
@@ -33,9 +33,6 @@ const STATUS_CLS: Record<string, string> = {
   yellow: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
   red: "bg-loss/15 text-loss",
 };
-const stageCls = (s: string) =>
-  s === "Leader" || s === "Leader pulling back" ? "bg-gain/15 text-gain" : s === "Turning up" ? "bg-accent/15 text-accent" : s === "Breaking down" ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : s === "Downtrend" ? "bg-loss/15 text-loss" : "bg-foreground/10 text-muted";
-const callCls = (p: number) => (p <= 2 ? "bg-gain/15 text-gain" : p === 3 ? "bg-accent/15 text-accent" : p <= 5 || p === 7 ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : p === 8 || p === 10 ? "bg-loss/15 text-loss" : "bg-foreground/10 text-muted");
 
 function Pill({ children, cls }: { children: ReactNode; cls?: string }) {
   return <span className={`pill whitespace-nowrap ${cls ?? "bg-foreground/10 text-muted"}`}>{children}</span>;
@@ -133,15 +130,12 @@ export default async function PrepPage({ searchParams }: PageProps<"/prep">) {
   const nav = [
     ["hurry", "In a hurry"],
     wednesday && ["midweek", "Midweek check"],
-    ["picks", "Top picks"],
     r.kyle && ["kyle", "Kyle's picks"],
     ["this-week", "This week"],
     ["weather", "Market weather"],
     ["last-week", "Last week"],
     ["rotation", "Rotation"],
-    ["watchlist", "Watchlist"],
     picks && ["skynet", "Skynet's picks"],
-    ["scoreboard", "Scoreboard"],
     ["fact-check", "Fact-check"],
   ].filter(Boolean) as [string, string][];
 
@@ -165,15 +159,12 @@ export default async function PrepPage({ searchParams }: PageProps<"/prep">) {
 
       {wednesday && <Midweek w={wednesday} />}
 
-      <Picks r={r} />
       {r.kyle && <KylePicks k={r.kyle} log={kyleLog} />}
       <ThisWeek r={r} showRead={!!r.narrative.brief} />
       <Weather r={r} />
       <LastWeek r={r} log={log} />
       <Rotation r={r} b={brief} />
-      <Watchlist rows={r.candidates} read={r.narrative.plain_read.watchlist} kyle={r.kyle} />
       {picks && <SkynetPicksCard p={picks} />}
-      <Scoreboard log={log} />
       <FactCheckPanel fc={r.fact_check ?? null} />
 
       {weeks.length > 1 && (
@@ -679,70 +670,6 @@ function TechBottom({ checks }: { checks: Check[] }) {
 
 // ---------------------------------------------------------------------------
 
-function Picks({ r }: { r: SundayReport }) {
-  return (
-    <Section
-      id="picks"
-      title="Top picks"
-      note={`The five highest-scoring puts for ${dayLabel(r.expiry)}, at most two per sector. Strike: the lower of the floor minus one ATR and one expected move below the price, on a listed strike with a real market. Premium at the mid when the report was built.`}
-    >
-      {r.picks.length === 0 ? (
-        <div className="card text-sm text-muted">No name passed every test this week. Sit in T-bills or wait for a red day.</div>
-      ) : (
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-          {r.picks.map((p) => (
-            <div key={p.symbol} className="card space-y-2">
-              <div className="flex items-baseline justify-between">
-                <div>
-                  <span className="text-xs text-muted">#{p.rank}</span> <span className="text-lg font-semibold">{p.symbol}</span>
-                </div>
-                <Pill cls="bg-accent/15 text-accent">score {p.score}</Pill>
-              </div>
-              <div className="text-xs text-muted">{p.name}</div>
-              <div className="text-sm font-medium tabular-nums">
-                Sell the {px(p.strike)} put · {dayLabel(p.expiry)}
-              </div>
-              <dl className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-xs tabular-nums">
-                <dt className="text-muted">Premium</dt>
-                <dd className="text-right">
-                  {p.mid.toFixed(3)} · {pctU(p.premium_weekly, 2)}/wk
-                </dd>
-                <dt className="text-muted">Cushion</dt>
-                <dd className="text-right">{pctU(p.cushion)}</dd>
-                <dt className="text-muted">Price</dt>
-                <dd className="text-right">{px(p.last)}</dd>
-                <dt className="text-muted">Delta · open</dt>
-                <dd className="text-right">
-                  {p.delta === null ? "—" : p.delta.toFixed(2)} · {p.open_interest ?? "—"}
-                </dd>
-                <dt className="text-muted">Per contract</dt>
-                <dd className="text-right">${Math.round(p.collateral).toLocaleString("en-US")}</dd>
-              </dl>
-              <p className="text-xs">{p.reason}</p>
-              {p.flags.length > 0 && (
-                <div className="flex flex-wrap gap-1">
-                  {p.flags.map((f) => (
-                    <Pill key={f} cls="bg-amber-500/15 text-amber-600 dark:text-amber-400">
-                      {f}
-                    </Pill>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-      {r.baseline && (
-        <p className="text-xs text-muted">
-          Baseline for the scoreboard: SPY {px(r.baseline.strike)} put at {px(r.baseline.mid)} ({pctU(r.baseline.premium_weekly, 2)}/wk).
-        </p>
-      )}
-    </Section>
-  );
-}
-
-// ---------------------------------------------------------------------------
-
 function Weather({ r }: { r: SundayReport }) {
   return (
     <Section id="weather" title="Market weather" note="Sunday's read of nine gauges. Open them for the charts: dashed lines are the levels that would flip each one, green for better, red for worse.">
@@ -798,177 +725,6 @@ function Rotation({ r, b }: { r: SundayReport; b: Brief }) {
           </div>
         ))}
       </div>
-    </Section>
-  );
-}
-
-// ---------------------------------------------------------------------------
-
-function Watchlist({ rows, read, kyle }: { rows: CandidateRow[]; read: string; kyle?: SundayReport["kyle"] }) {
-  // with Kyle's list (reports from 2026-12-13 on) the columns after "Last" are his strike; older reports keep the trend columns
-  const head = kyle
-    ? ["Name", "Score", "Put call", "Trend", "Group", "Last", ...KYLE_COLUMNS]
-    : ["Name", "Score", "Put call", "Trend", "Group", "Last", "Week", "4 wk vs SPY", "13 wk vs SPY", "vs 50-day", "vs 200-day", "Band", "IV", "IV rank", "1-wk move", "Target strike", "vs your target"];
-  return (
-    <Section
-      id="watchlist"
-      title="Watchlist"
-      note={
-        kyle
-          ? "The watchlist plus any scan name or fund that qualifies as a pick this week, ranked by score. Names that can't be a pick this week keep their put call and sit below. The columns after Last are Kyle's strike: the furthest-out put paying his target, or what 0.8% would take when it's too close (≈ = estimated from the 30-day IV, when no quoted strike pays)."
-          : "The watchlist plus any scan name or fund that qualifies as a pick this week, ranked by score. Names that can't be a pick this week keep their put call and sit below."
-      }
-    >
-      {read && <p className="card max-w-3xl text-sm">{read}</p>}
-      <More label={`The full table (${rows.length} names)`}>
-      <div className="card overflow-x-auto p-0">
-        <table className="w-full text-sm tabular-nums">
-          <thead>
-            <tr className="border-b border-border text-left text-xs text-muted">
-              {head.map((h) => (
-                <th key={h} className="whitespace-nowrap px-2 py-2 font-medium">
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((c) => (
-              <tr key={c.symbol} className="border-b border-border last:border-0">
-                <td className="whitespace-nowrap px-2 py-1.5">
-                  <span className="font-medium">{c.symbol}</span>{" "}
-                  {c.source !== "Watchlist" && <Pill cls="bg-accent/15 text-accent">{c.source === "Fund" ? "Fund" : "Pick"}</Pill>}
-                  <div className="max-w-40 truncate text-xs text-muted">{c.name}</div>
-                </td>
-                <td className="px-2 py-1.5 font-medium">{c.score ?? ""}</td>
-                <td className="px-2 py-1.5">
-                  <Pill cls={callCls(c.pref)}>{c.put_call}</Pill>
-                  {c.flags.map((f) => (
-                    <div key={f} className="text-xs text-muted">
-                      {f}
-                    </div>
-                  ))}
-                </td>
-                <td className="px-2 py-1.5">
-                  <Pill cls={stageCls(c.stage)}>{c.stage}</Pill>
-                </td>
-                <td className="whitespace-nowrap px-2 py-1.5 text-xs">
-                  {c.theme}
-                  {c.group_quadrant && (
-                    <>
-                      {" "}
-                      <Pill cls={QUAD_CLS[c.group_quadrant]}>{c.group_quadrant}</Pill>
-                    </>
-                  )}
-                </td>
-                <td className="px-2 py-1.5 text-right">{px(c.last)}</td>
-                {kyle ? (
-                  <KyleCells k={kyle} symbol={c.symbol} />
-                ) : (
-                  <>
-                <td className={`px-2 py-1.5 text-right ${sign(c.week)}`}>{spct(c.week)}</td>
-                <td className={`px-2 py-1.5 text-right ${sign(c.rs4)}`}>{spct(c.rs4)}</td>
-                <td className={`px-2 py-1.5 text-right ${sign(c.rs13)}`}>{spct(c.rs13)}</td>
-                <td className={`px-2 py-1.5 text-right ${sign(c.vs50)}`}>{spct(c.vs50)}</td>
-                <td className={`px-2 py-1.5 text-right ${sign(c.vs200)}`}>{spct(c.vs200)}</td>
-                <td className="px-2 py-1.5 text-right">{c.pct_b === null ? "—" : c.pct_b.toFixed(2)}</td>
-                <td className="px-2 py-1.5 text-right">{pctU(c.iv, 0)}</td>
-                <td className="px-2 py-1.5 text-right">{pctU(c.iv_rank, 0)}</td>
-                <td className="px-2 py-1.5 text-right">{c.exp_move === null ? "—" : `±${px(c.exp_move)}`}</td>
-                <td className="px-2 py-1.5 text-right">{c.target_strike === null ? "—" : px(c.target_strike)}</td>
-                <td className={`px-2 py-1.5 text-right ${sign(c.to_target)}`}>{c.to_target === null ? "" : spct(c.to_target)}</td>
-                  </>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      </More>
-    </Section>
-  );
-}
-
-// ---------------------------------------------------------------------------
-
-function Scoreboard({ log }: { log: LogRow[] }) {
-  const settled = log.filter((l) => l.outcome !== null && l.roc !== null);
-  const stats = (rows: LogRow[]) => {
-    if (!rows.length) return null;
-    const wins = rows.filter((r) => (r.pnl ?? 0) > 0).length;
-    const rocs = rows.map((r) => r.roc!);
-    return { n: rows.length, winRate: wins / rows.length, avg: rocs.reduce((a, b) => a + b, 0) / rocs.length, worst: Math.min(...rocs), assigned: rows.filter((r) => r.outcome === "assigned").length };
-  };
-  const picks = stats(settled.filter((l) => !l.is_baseline));
-  const base = stats(settled.filter((l) => l.is_baseline));
-  const weeks = [...new Set(log.map((l) => l.week_of))];
-  return (
-    <Section
-      id="scoreboard"
-      title="Scoreboard"
-      note="Every Sunday's top picks are logged with the exact put and settled at expiration against the close (assigned puts are marked to that close). The baseline is a plain SPY put one expected move below the price. Judge the picks over 8 to 12 weeks, not one."
-    >
-      {!settled.length ? (
-        <div className="card text-sm text-muted">Nothing settled yet. The first picks settle at their expiration and show up here the Sunday after.</div>
-      ) : (
-        <div className="grid gap-3 md:grid-cols-2">
-          {[
-            ["Machine picks", picks],
-            ["SPY baseline", base],
-          ].map(([label, s]) =>
-            s ? (
-              <div key={label as string} className="card text-sm">
-                <div className="mb-2 font-medium">{label as string}</div>
-                <dl className="grid grid-cols-2 gap-y-1 tabular-nums">
-                  <dt className="text-muted">Puts settled</dt>
-                  <dd className="text-right">{(s as NonNullable<typeof picks>).n}</dd>
-                  <dt className="text-muted">Win rate</dt>
-                  <dd className="text-right">{pctU((s as NonNullable<typeof picks>).winRate, 0)}</dd>
-                  <dt className="text-muted">Average return on collateral</dt>
-                  <dd className={`text-right ${sign((s as NonNullable<typeof picks>).avg)}`}>{spct((s as NonNullable<typeof picks>).avg, 2)}</dd>
-                  <dt className="text-muted">Worst</dt>
-                  <dd className={`text-right ${sign((s as NonNullable<typeof picks>).worst)}`}>{spct((s as NonNullable<typeof picks>).worst, 2)}</dd>
-                  <dt className="text-muted">Assigned</dt>
-                  <dd className="text-right">{(s as NonNullable<typeof picks>).assigned}</dd>
-                </dl>
-              </div>
-            ) : null,
-          )}
-        </div>
-      )}
-      {weeks.length > 0 && (
-        <div className="card overflow-x-auto text-sm">
-          <table className="w-full tabular-nums">
-            <thead>
-              <tr className="text-left text-xs text-muted">
-                <th className="py-1 font-medium">Week</th>
-                <th className="py-1 font-medium">Rules</th>
-                <th className="py-1 font-medium">Picks</th>
-                <th className="py-1 text-right font-medium">Picks avg</th>
-                <th className="py-1 text-right font-medium">Baseline</th>
-              </tr>
-            </thead>
-            <tbody>
-              {weeks.map((w) => {
-                const rows = log.filter((l) => l.week_of === w);
-                const p = rows.filter((l) => !l.is_baseline);
-                const b = rows.find((l) => l.is_baseline);
-                const done = p.filter((l) => l.roc !== null);
-                const avg = done.length ? done.reduce((a, l) => a + l.roc!, 0) / done.length : null;
-                return (
-                  <tr key={w} className="border-t border-border">
-                    <td className="py-1">{dayLabel(w)}</td>
-                    <td className="py-1 text-xs text-muted">{rows[0]?.rules_version}</td>
-                    <td className="py-1 text-xs">{p.sort((a, c) => (a.rank ?? 9) - (c.rank ?? 9)).map((l) => `${l.symbol} ${l.strike}p`).join(", ")}</td>
-                    <td className={`py-1 text-right ${sign(avg)}`}>{avg === null ? "open" : spct(avg, 2)}</td>
-                    <td className={`py-1 text-right ${sign(b?.roc)}`}>{b ? (b.roc === null ? "open" : spct(b.roc, 2)) : "—"}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
     </Section>
   );
 }
