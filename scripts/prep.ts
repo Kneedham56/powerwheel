@@ -361,7 +361,7 @@ async function cmdBuild(path: string, dryRun: boolean, force: boolean) {
   for (const p of report.picks) console.log(`  ${p.rank}. ${p.symbol} ${p.strike}p ${p.expiry} mid ${p.mid.toFixed(3)} (${(p.premium_weekly * 100).toFixed(2)}%/wk) score ${p.score}`);
   const k = report.kyle;
   if (k) {
-    console.log(`Kyle's picks (${KYLE_VERSION}): ${k.checked} names tested, ${k.picks.length} on the list, ${k.more.length} more pay safely${k.smh_under_50 ? ", SMH under its 50-day" : ""}`);
+    console.log(`Kyle's picks (${KYLE_VERSION}): ${k.checked} names tested, top ${k.picks.length} + ${k.more.length} more ranked${k.smh_under_50 ? ", SMH under its 50-day" : ""}`);
     for (const p of k.picks)
       console.log(
         `  ${p.rank}. ${p.symbol} ${p.level.strike}p ${p.level.expiry} mid ${p.level.mid.toFixed(2)} (${(p.level.roc * 100).toFixed(2)}%/wk, ${(p.level.otm * 100).toFixed(1)}% out, delta ${p.level.delta?.toFixed(2) ?? "?"}, ${p.level.cushion_em ?? "?"} EM) ${p.tier}${p.earnings ? ` · earnings ${p.earnings}` : ""}`,
@@ -392,7 +392,8 @@ async function cmdBuild(path: string, dryRun: boolean, force: boolean) {
   let kyleLogged = 0;
   if (report.kyle?.picks.length) {
     await client.from("kyle_pick_log").delete().eq("report_id", row.id).is("settled_at", null);
-    const rows = report.kyle.picks.map((p) => ({
+    // the whole ranked list (top 5 and the rest, up to 30), so each part can be graded
+    const rows = [...report.kyle.picks, ...report.kyle.more].map((p) => ({
       report_id: row.id,
       week_of: report.week_of,
       kyle_version: report.kyle!.version,
@@ -408,7 +409,7 @@ async function cmdBuild(path: string, dryRun: boolean, force: boolean) {
       cushion_em: p.level.cushion_em,
     }));
     const { error: e3 } = await client.from("kyle_pick_log").insert(rows);
-    if (e3) console.error(`! could not log Kyle's picks (is migration 0007 applied?): ${e3.message}`);
+    if (e3) console.error(`! could not log Kyle's picks (are migrations 0007 and 0008 applied?): ${e3.message}`);
     else kyleLogged = rows.length;
   }
   console.log(`saved report ${row.id} and logged ${logs.length} puts + ${kyleLogged} of Kyle's picks`);

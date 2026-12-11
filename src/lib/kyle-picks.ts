@@ -28,13 +28,15 @@ import {
   type Tech,
 } from "./rules";
 
-export const KYLE_VERSION = "KYLE-2026.12.11";
+export const KYLE_VERSION = "KYLE-2026.12.11.2";
 
 export const KYLE = {
   /** weekly return on collateral (premium ÷ strike) by tier */
   roc: { top: 0.01, base: 0.008, safe: 0.006 },
-  /** the most delta a strike may carry: 0.20 normally, 0.25 on a top-tier setup */
-  maxDelta: { base: 0.2, top: 0.25 },
+  /** the most delta a strike may carry: 0.20 normally, 0.25 on a top-tier setup or as a stretch, 0.30 on a boring name */
+  maxDelta: { base: 0.2, top: 0.25, stretch: 0.25, boring: 0.3 },
+  /** boring: a quality name whose 30-day IV is at most this; it may sell its 0.6% strike up to delta 0.30 */
+  boringMaxIv: 0.3,
   /** names: CORE watchlist (any size), or $20B+ stocks; "quality" = CORE or $100B+ */
   coreList: "CORE",
   minMarketCap: 20e9,
@@ -45,9 +47,11 @@ export const KYLE = {
   /** danger zone under the floor (lowest low of 20 sessions): strikes within this many ATRs under it are skipped */
   atrBelowFloor: 1,
   top: { count: 5, maxPerTheme: 2 },
+  /** the whole ranked list, top 5 included */
+  listMax: 30,
   /** which names get extra option quotes on Sunday, and over what strike window */
   // (flat-IV estimates: real put skew pays more out of the money, so the window reaches 2+ expected moves down)
-  plan: { limit: 18, maxEarnings: 4, maxEstDelta: 0.35, highRoc: 0.0125, lowRoc: 0.003, moves: 2, earningsMoves: 3 },
+  plan: { limit: 45, maxEarnings: 6, maxBoring: 8, maxEstDelta: 0.35, highRoc: 0.0125, lowRoc: 0.003, moves: 2, earningsMoves: 3 },
 } as const;
 
 export const KYLE_CAVEAT =
@@ -77,9 +81,12 @@ export interface KyleInputs {
   quotes: Record<string, OptionQuote[]>;
   /** the live top picks, so the report can say why each one is or isn't on this list */
   livePicks?: string[];
+  /** each name's trend and group read from the watchlist table, shown beside the strike */
+  trends?: Record<string, { stage: string; group_quadrant: string | null }>;
 }
 
-export type KyleTier = "top" | "base" | "safe";
+/** top 1%+, base 0.8% (delta ≤ 0.20), stretch 0.8% at delta 0.20–0.25, safe 0.6%, boring 0.6% on a low-IV big name at delta ≤ 0.30 */
+export type KyleTier = "top" | "base" | "stretch" | "safe" | "boring";
 
 export interface KyleLevel {
   target: number; // the weekly return the strike had to pay
@@ -95,13 +102,18 @@ export interface KyleLevel {
 }
 
 export interface KyleRow {
-  rank: number | null; // 1-5 on the list, null for the rest
+  rank: number | null; // 1-5 the top picks, 6+ the rest of the ranked list (null in reports before KYLE-2026.12.11.2)
   symbol: string;
   name: string;
   theme: string;
   source: "Watchlist" | "Scan";
   list: string;
   quality: boolean;
+  /** a quality name with a 30-day IV of 30% or less (added KYLE-2026.12.11.2) */
+  boring?: boolean;
+  /** the watchlist table's trend and group read, copied in by the prep (added KYLE-2026.12.11.2) */
+  stage?: string | null;
+  group_quadrant?: string | null;
   last: number;
   exp_move: number | null;
   iv: number | null;
@@ -120,7 +132,7 @@ export interface KyleDropped {
   reason: string;
   live_pick?: boolean;
   /** why, as a tag: not a Kyle name, no data, not quoted, the paying strike is too close, or nothing pays (added 2026-12-11) */
-  kind?: "out" | "history" | "unquoted" | "close" | "nopay";
+  kind?: "out" | "history" | "unquoted" | "close" | "nopay" | "past";
   /** what 0.8% would take: the quoted strike (too close), or an estimate from the 30-day IV (strike null) */
   need?: { strike: number | null; target: number; otm: number; delta: number | null; cushion_em: number | null; estimated: boolean };
 }
@@ -130,7 +142,7 @@ export interface KyleReport {
   expiry: string;
   smh_under_50: boolean | null;
   picks: KyleRow[];
-  more: KyleRow[]; // the other names that pay safely (theme cap, or safe weeks only)
+  more: KyleRow[]; // the rest of the ranked list, 6 to 30: theme cap, stretch, safe weeks and boring names
   dropped: KyleDropped[];
   checked: number; // names with quotes that were tested
   caveat: string;
@@ -352,14 +364,19 @@ export function buildKyle(inp: KyleInputs): KyleReport {
     const flush = n.quality && off !== null && off <= -KYLE.flushOffHigh20;
     const setup = !n.quality ? null : flush ? `Flush: ${pct(-off!, 0)} off its 20-day high` : smh ? "Chips (SMH) under their 50-day" : null;
 
+    const boring = n.quality && vol !== null && vol <= KYLE.boringMaxIv;
     const top = setup ? search(qs, KYLE.roc.top, KYLE.maxDelta.top, c) : null;
     const base = search(qs, KYLE.roc.base, KYLE.maxDelta.base, c);
     const safe = search(qs, KYLE.roc.safe, KYLE.maxDelta.base, c);
+    const dull = boring ? search(qs, KYLE.roc.safe, KYLE.maxDelta.boring, c) : null;
     const levels: Partial<Record<KyleTier, KyleLevel>> = {};
     if (top?.ok) levels.top = top.level;
     if (base?.ok) levels.base = base.level;
+    // a stretch: 0.8% only a little closer than delta 0.20 (AMZN-like weeks)
+    else if (base && base.level.delta !== null && base.level.delta <= KYLE.maxDelta.stretch + 1e-9) levels.stretch = base.level;
     if (safe?.ok) levels.safe = safe.level;
-    const tier: KyleTier | null = levels.top ? "top" : levels.base ? "base" : levels.safe ? "safe" : null;
+    if (dull?.ok && !levels.safe) levels.boring = dull.level;
+    const tier: KyleTier | null = levels.top ? "top" : levels.base ? "base" : levels.stretch ? "stretch" : levels.safe ? "safe" : levels.boring ? "boring" : null;
 
     if (!tier) {
       const why = base
@@ -388,6 +405,8 @@ export function buildKyle(inp: KyleInputs): KyleReport {
     if (level.expiry !== inp.expiry) flags.push(`No weekly that Friday: ${dayLabel(level.expiry)}`);
     if (inNeverSellZone(t)) flags.push("Below its 200-day on the lower band");
     if (tier === "safe") flags.push(`Safe weeks only: pays under ${pct(KYLE.roc.base)} at delta 0.20`);
+    if (tier === "stretch") flags.push(`Stretch: ${pct(KYLE.roc.base)} needs delta ${level.delta?.toFixed(2)}, over 0.20`);
+    if (tier === "boring") flags.push(`Boring: closer to the money (delta ${level.delta?.toFixed(2)}), but the stock moves little`);
     rows.push({
       rank: null,
       symbol: n.symbol,
@@ -396,6 +415,9 @@ export function buildKyle(inp: KyleInputs): KyleReport {
       source: n.source,
       list: n.list,
       quality: n.quality,
+      boring,
+      stage: inp.trends?.[n.symbol]?.stage ?? null,
+      group_quadrant: inp.trends?.[n.symbol]?.group_quadrant ?? null,
       last: t.last,
       exp_move: c.em === null ? null : r2(c.em),
       iv: m.iv ?? null,
@@ -410,19 +432,24 @@ export function buildKyle(inp: KyleInputs): KyleReport {
     });
   }
 
-  // rank: the cushion (in expected moves) at the 0.8% strike; names that only pay in a safe week after the rest
-  const key = (r: KyleRow) => (r.levels.base ? 100 + (r.levels.base.cushion_em ?? 0) : (r.levels.safe?.cushion_em ?? 0));
+  // rank: names paying 0.8% at delta 0.20 first, by the cushion (in expected moves) at that strike; then the
+  // stretches, the safe-week names and the boring names, each by the cushion at the strike shown
+  const group: Record<KyleTier, number> = { top: 4, base: 4, stretch: 3, safe: 2, boring: 1 };
+  const key = (r: KyleRow) => group[r.tier] * 100 + ((r.levels.base ?? r.level).cushion_em ?? 0);
   rows.sort((a, b) => key(b) - key(a) || b.level.roc - a.level.roc);
   const picks: KyleRow[] = [];
   const per: Record<string, number> = {};
   for (const r of rows) {
-    if (r.tier === "safe" || picks.length >= KYLE.top.count) continue;
+    if ((r.tier !== "top" && r.tier !== "base") || picks.length >= KYLE.top.count) continue;
     if ((per[r.theme] ?? 0) >= KYLE.top.maxPerTheme) continue;
     per[r.theme] = (per[r.theme] ?? 0) + 1;
     picks.push(r);
   }
   picks.forEach((p, i) => (p.rank = i + 1));
-  const more = rows.filter((r) => r.rank === null);
+  const rest = rows.filter((r) => r.rank === null);
+  const more = rest.slice(0, Math.max(0, KYLE.listMax - picks.length));
+  more.forEach((r, i) => (r.rank = picks.length + i + 1));
+  for (const r of rest.slice(more.length)) dropped.push({ symbol: r.symbol, kind: "past", need: needOf(r.level), reason: `Pays, but ranked past ${KYLE.listMax}.` });
 
   // why each of the live top picks is or isn't here
   const live = new Set(inp.livePicks ?? []);
@@ -451,7 +478,7 @@ export function kylePlan(inp: Omit<KyleInputs, "quotes" | "livePicks">) {
   const { names } = universe({ ...inp, quotes: {} });
   const earnOf = earningsMap({ ...inp, quotes: {} });
   const P = KYLE.plan;
-  const rows: { symbol: string; core: boolean; last: number; earnings: boolean; est_otm: number | null; est_delta: number | null; max_strike: number; min_strike: number; score: number }[] = [];
+  const rows: { symbol: string; core: boolean; boring: boolean; last: number; earnings: boolean; est_otm: number | null; est_delta: number | null; max_strike: number; min_strike: number; score: number }[] = [];
   for (const n of names) {
     const bars = inp.bars[n.symbol];
     const t = bars && bars.length > 20 ? techAt(bars) : null;
@@ -464,12 +491,17 @@ export function kylePlan(inp: Omit<KyleInputs, "quotes" | "livePicks">) {
     const earnings = !!e && earningsBefore(e, inp.expiry);
     const k = strikeForRoc(t.last, vol, years, KYLE.roc.base);
     const d = k === null ? null : bsPutDelta(t.last, k, vol, years);
-    if (!earnings && (d === null || d > P.maxEstDelta)) continue;
+    const boring = n.quality && vol <= KYLE.boringMaxIv;
+    // boring names are judged at 0.6% (their tier), the rest at 0.8%
+    const kSafe = strikeForRoc(t.last, vol, years, KYLE.roc.safe);
+    const dSafe = kSafe === null ? null : bsPutDelta(t.last, kSafe, vol, years);
+    if (!earnings && !(boring ? dSafe !== null && dSafe <= P.maxEstDelta : d !== null && d <= P.maxEstDelta)) continue;
     const kHigh = strikeForRoc(t.last, vol, years, P.highRoc) ?? t.last * 0.995;
     const kLow = strikeForRoc(t.last, vol, years, P.lowRoc) ?? t.last - 2 * em;
     rows.push({
       symbol: n.symbol,
       core: n.list === KYLE.coreList,
+      boring,
       last: r2(t.last),
       earnings,
       est_otm: k === null ? null : r4(1 - k / t.last),
@@ -479,12 +511,13 @@ export function kylePlan(inp: Omit<KyleInputs, "quotes" | "livePicks">) {
       score: k === null ? 0 : (t.last - k) / em,
     });
   }
-  // CORE names always (Kyle knows them), then up to 4 earnings weeks, then the best of the rest
+  // CORE names always (Kyle knows them), then up to 6 earnings weeks and 8 boring names, then the best of the rest
   rows.sort((a, b) => b.score - a.score);
   const core = rows.filter((r) => r.core);
   const withEarnings = rows.filter((r) => !r.core && r.earnings).slice(0, P.maxEarnings);
-  const rest = rows.filter((r) => !r.core && !r.earnings).slice(0, Math.max(0, P.limit - core.length - withEarnings.length));
-  return [...core, ...withEarnings, ...rest].sort((a, b) => b.score - a.score).map(({ score: _s, ...r }) => r); // eslint-disable-line @typescript-eslint/no-unused-vars
+  const dull = rows.filter((r) => !r.core && !r.earnings && r.boring).slice(0, P.maxBoring);
+  const rest = rows.filter((r) => !r.core && !r.earnings && !dull.includes(r)).slice(0, Math.max(0, P.limit - core.length - withEarnings.length - dull.length));
+  return [...core, ...withEarnings, ...dull, ...rest].sort((a, b) => b.score - a.score).map(({ score: _s, ...r }) => r); // eslint-disable-line @typescript-eslint/no-unused-vars
 }
 
 /** Live quotes plus Kyle's extra quotes, one row per strike and expiry (Kyle's quote wins a tie: it's the same market). */
