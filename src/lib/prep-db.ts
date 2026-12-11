@@ -20,9 +20,10 @@ export interface LogRow {
   roc: number | null;
 }
 
-/** Kyle's picks as logged and settled (kyle_pick_log, migration 0007). */
+/** Kyle's picks as logged and settled (kyle_pick_log, migrations 0007 and 0008). */
 export interface KyleLogRow {
   week_of: string;
+  rank: number | null;
   symbol: string;
   tier: string;
   target: number;
@@ -50,7 +51,7 @@ export async function loadPrep(week?: string) {
     client.from("prep_reports").select("data").eq("kind", "sunday").eq("week_of", target).single(),
     client.from("prep_reports").select("data").eq("kind", "wednesday").eq("week_of", target).maybeSingle(),
     client.from("pick_log").select("*").order("week_of", { ascending: false }).limit(500),
-    client.from("kyle_pick_log").select("week_of, symbol, tier, target, strike, expiration, premium, outcome, pnl, roc").order("week_of", { ascending: false }).limit(500),
+    client.from("kyle_pick_log").select("week_of, rank, symbol, tier, target, strike, expiration, premium, outcome, pnl, roc").order("week_of", { ascending: false }).limit(500),
   ]);
   // the table may not exist yet (migration 0007): then there's simply no Kyle log
   const kyleLog = (k.error ? [] : (k.data ?? [])).map((r) => ({

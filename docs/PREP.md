@@ -63,7 +63,8 @@ repo; anyone can also run it by hand. The numbers come from [`src/lib/rules.ts`]
    { "XLV": [{ "strike": 178, "expiry": "2026-11-20", "bid": 0.52, "ask": 0.56, "mark": 0.54, "delta": -0.16, "iv": 0.19, "open_interest": 812 }] }
    ```
 
-   **Kyle's picks.** The same output has a `kyle.symbols` list (up to 18 names, CORE first) with its own
+   **Kyle's picks.** The same output has a `kyle.symbols` list (up to 45 names: CORE first, then up to 6 earnings
+   names, up to 8 boring names, then the rest) with its own
    `min_strike` to `max_strike` window, usually further out than the top picks'. Quote them the same way, at the same
    expiry: every listed put in the window, at most 12 per symbol spread evenly (keep the highest and the lowest).
    Save them in a separate `kyle_quotes.json` (same shape), listed under `kyle_options`. Keep the two files apart:
@@ -180,22 +181,25 @@ Code: [`src/lib/kyle-picks.ts`](../src/lib/kyle-picks.ts) (pure, its own version
 it doesn't touch `docs/RULES.md` or `src/lib/rules.ts`, only borrows their indicator math.
 
 - **Pay targets** (premium ÷ strike, per weekly put): **0.8%** by default, **1%+** on a top-tier setup, **0.6%** for a
-  safe week.
+  safe week or a boring name.
 - **The strike:** for each name, the furthest-out put that still pays the target, with a real market (live rules'
   test), at **delta 0.20 or less** (0.25 for the 1% strike on a top-tier setup), never within 1 ATR under the 20-day
   low (the floor danger zone). Shown with its % out of the money, delta, and cushion in expected moves (one week, from
   the 30-day IV) and ATRs.
-- **Ranking:** by the cushion, in expected moves, of the 0.8% strike. The further out a name can be sold and still
-  pay 0.8%, the better. Top 5, at most 2 per sector.
-- **Drops off by itself:** a name that can only pay near the money (low-IV defensives such as KO or JNJ: 0.8% needs a
-  strike only about 1% out, at delta 0.3 or more). Names that pay 0.6% but not 0.8% at delta 0.20 are listed as safe-week
-  only, under the top 5.
+- **Tiers**, best first: **Top** (1% on a top-tier setup, delta ≤ 0.25), **0.8%** (delta ≤ 0.20), **Stretch** (0.8%
+  only at delta 0.20 to 0.25: names like AMZN in a quiet week), **Safe** (0.6% at delta ≤ 0.20) and **Boring** (a
+  quality name with 30-day IV at most 30% that pays 0.6% at delta ≤ 0.30: the safe, dull choice).
+- **Ranking:** by tier, then by the cushion, in expected moves, of the 0.8% strike. The further out a name can be sold
+  and still pay, the better. The top 5 come only from the Top and 0.8% tiers, at most 2 per sector; the rest are ranked
+  6 to 30 below them in sections (More at 0.8%, Stretch, Safe weeks, Boring). Past 30 a name is dropped as "past".
+- **Drops off by itself:** a name that can only pay near the money (low-IV defensives such as KO or JNJ when 0.6%
+  needs delta above 0.30). Every dropped name and why sits in a collapsed "Not on the list" section under the table.
 - **Names:** CORE watchlist names (any size) and $20B+ stocks from the watchlist and the scan; no sector funds, no
   small speculative names off CORE. "Quality" = CORE or $100B+.
 - **Top-tier setup:** a quality name 25%+ off its 20-day high, or chips (SMH) under their 50-day.
 - **Earnings before Friday are allowed** (Kyle's spinoff rules prefer them on quality names) and flagged.
-- **Grading:** the top 5 go to `kyle_pick_log` (migration 0007) and settle at expiry like `pick_log`. The page shows
-  the running count under the list. Wednesday's check shows how each is doing against Tuesday's close.
+- **Grading:** every ranked name (1 to 30) goes to `kyle_pick_log` (migrations 0007 and 0008: `rank` and the five
+  tiers) and settles at expiry like `pick_log`. The page shows the running count for the top 5 and for the whole list. Wednesday's check shows how each is doing against Tuesday's close.
 - **Caveat (keep it in view):** in Skynet's 2018 to 2025 backtests a fixed 1%-a-week target lost to Azir's
   distance-based strike on all 11 stock lists (`data/kyle-style/SKYNET-TEST.md`, round 2): higher-paying names carry
   more risk, not more edge. That's why the list ranks by cushion, caps delta and filters names instead of chasing

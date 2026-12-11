@@ -690,6 +690,7 @@ export function buildSunday(inp: SundayInputs): SundayReport {
         earnings: inp.earnings,
         quotes: mergeQuotes(inp.quotes, inp.kyleQuotes),
         livePicks: picks.map((p) => p.symbol),
+        trends: Object.fromEntries(candidates.map((c) => [c.symbol, { stage: c.stage, group_quadrant: c.group_quadrant }])),
       })
     : undefined;
 
