@@ -59,7 +59,7 @@ function Row({ p }: { p: KyleRow }) {
   const flags = p.flags.filter((f) => !f.startsWith("Safe weeks only") && !f.startsWith("Stretch") && !f.startsWith("Boring"));
   return (
     <tr className="border-b border-border/60 align-top">
-      <td className="py-1.5 text-left text-muted">{p.rank ?? ""}</td>
+      <td className="py-1.5 pr-2 text-left text-muted">{p.rank ?? ""}</td>
       <td className="py-1.5 text-left">
         <span className="font-semibold">{p.symbol}</span>
         {p.boring && p.tier !== "boring" && <span className="ml-1 text-xs text-muted">· boring</span>}
@@ -77,16 +77,16 @@ function Row({ p }: { p: KyleRow }) {
           </>
         )}
       </td>
-      <td className="whitespace-nowrap py-1.5 pl-2">
+      <td className="whitespace-nowrap py-1.5 pl-3">
         {px(l.strike)}p<div className="text-xs text-muted">{dayLabel(l.expiry)} · mid {px(l.mid)}</div>
       </td>
-      <td className="py-1.5">{pctU(l.roc, 2)}</td>
-      <td className="py-1.5">{pctU(l.otm)}</td>
-      <td className={`py-1.5 ${(l.delta ?? 0) > KYLE.maxDelta.base + 1e-9 ? "text-amber-600 dark:text-amber-400" : ""}`}>{l.delta === null ? "—" : l.delta.toFixed(2)}</td>
-      <td className="whitespace-nowrap py-1.5">
+      <td className="py-1.5 pl-3">{pctU(l.roc, 2)}</td>
+      <td className="py-1.5 pl-3">{pctU(l.otm)}</td>
+      <td className={`py-1.5 pl-3 ${(l.delta ?? 0) > KYLE.maxDelta.base + 1e-9 ? "text-amber-600 dark:text-amber-400" : ""}`}>{l.delta === null ? "—" : l.delta.toFixed(2)}</td>
+      <td className="whitespace-nowrap py-1.5 pl-3">
         {l.cushion_em === null ? "—" : l.cushion_em.toFixed(1)} · {l.cushion_atr === null ? "—" : l.cushion_atr.toFixed(1)}
       </td>
-      <td className="py-1.5 pl-2 text-left">
+      <td className="py-1.5 pl-3 text-left">
         <Pill cls={TIER[p.tier]?.cls}>{TIER[p.tier]?.label ?? p.tier}</Pill>
       </td>
       <td className="whitespace-nowrap py-1.5 pl-2 text-left text-xs">
@@ -123,11 +123,11 @@ function KyleTable({ rows }: { rows: KyleRow[] }) {
             <th className="text-left font-medium">Stock</th>
             <th className="pl-2 text-left font-medium">Trend</th>
             <th className="pl-2 text-left font-medium">Group</th>
-            <th className="pl-2 font-medium">Sell</th>
-            <th className="font-medium">Pays /wk</th>
-            <th className="font-medium">Out of the money</th>
-            <th className="font-medium">Delta</th>
-            <th className="font-medium" title="Distance to the strike in expected moves (one-week, from the 30-day IV) and in average daily ranges (ATR)">
+            <th className="pl-3 font-medium">Sell</th>
+            <th className="pl-3 font-medium">Pays /wk</th>
+            <th className="pl-3 font-medium">% out</th>
+            <th className="pl-3 font-medium">Delta</th>
+            <th className="pl-3 font-medium" title="Distance to the strike in expected moves (one-week, from the 30-day IV) and in average daily ranges (ATR)">
               Cushion (EM · ATR)
             </th>
             <th className="pl-2 text-left font-medium">Tier</th>
