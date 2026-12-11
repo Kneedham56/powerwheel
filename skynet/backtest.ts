@@ -41,6 +41,7 @@ import { AI, FUNDS, midOf, RULES, RULES_VERSION, type Bar, type OptionQuote } fr
 import { friday, LEVERAGED, monday, ranked, regimeScale, wednesday, type EngineOptions, type FridayDecideInput, type Regime } from "./engine";
 import { addDays, DATA_DIR, Feed } from "./feed";
 import { buildCandidates, targetExpiry, type CandidateMeta } from "./logic";
+import { kyleCandidates } from "./kyle";
 import { getRuleset, liveRuleset, withOverrides, type Ruleset } from "./rulesets";
 import { holdFeatures, isHoldLot, type HoldFeatures, type HoldInput } from "./hold";
 import type { SwingInput, SwingState } from "./swing";
@@ -88,7 +89,11 @@ interface Impl {
 function skynetImpl(rs: Ruleset, eo: EngineOptions): Impl {
   return {
     label: rs.name,
-    candidates: (inp) => buildCandidates(rs.rules, { runDate: inp.runDate, bars: inp.bars, meta: inp.meta, watchlist: [], scanSymbols: inp.stocks, quotes: inp.quotes, vix: inp.vix }, rs.levers?.prep),
+    candidates: (inp) => {
+      const r = buildCandidates(rs.rules, { runDate: inp.runDate, bars: inp.bars, meta: inp.meta, watchlist: [], scanSymbols: inp.stocks, quotes: inp.quotes, vix: inp.vix }, rs.levers?.prep);
+      // levers.kyle: Kyle's list (names and strikes) instead of the report's ranking
+      return rs.levers?.kyle ? { expiry: r.expiry, candidates: kyleCandidates(rs, { ...inp, expiry: r.expiry }, r.candidates) } : r;
+    },
     monday: (s, inp, g) => monday(rs, eo, s, inp, g),
     wednesday: (s, inp, g) => wednesday(rs, eo, s, inp, g),
     friday: (s, inp) => friday(rs, eo, s, inp),
@@ -168,7 +173,8 @@ async function simulateMany(feed: Feed, runs: { impl: Impl; rs: Ruleset }[], o: 
   const rr: Run[] = runs.map(({ impl, rs }) => ({
     impl,
     rs,
-    key: `${impl.label === "src/lib" ? "live" : "skynet"}:${JSON.stringify(rs.rules)}:${JSON.stringify(rs.levers?.prep ?? null)}`,
+    // the Sunday report is shared by runs with the same rules and report levers (levers.kyle swaps the list)
+    key: `${impl.label === "src/lib" ? "live" : "skynet"}:${JSON.stringify(rs.rules)}:${JSON.stringify(rs.levers?.prep ?? null)}:${JSON.stringify(rs.levers?.kyle ?? null)}`,
     state: newState(o.capital, weeks[first].entry, o.capital),
     trades: [],
     rows: [],
@@ -256,7 +262,7 @@ async function simulateMany(feed: Feed, runs: { impl: Impl; rs: Ruleset }[], o: 
       const exps = new Set(ch.map((c) => c.expiry).filter((e) => e > prev.last));
       const dv = feed.dollarVolume(s, w.entry);
       if (dv !== null) dvs[s] = dv;
-      meta[s] = { sector: sectors[s], bigEnough: !!FUNDS[s] || (dv !== null && dv >= o.minDollarVolume), ...feed.ivOn(s, prev.last), weeklies: exps.size >= 2, termRatio: feed.termRatio(s, prev.last) };
+      meta[s] = { sector: sectors[s], bigEnough: !!FUNDS[s] || (dv !== null && dv >= o.minDollarVolume), ...feed.ivOn(s, prev.last), weeklies: exps.size >= 2, termRatio: feed.termRatio(s, prev.last), dollarVolume: dv };
     }
     const reports = new Map<string, CandidateRow[]>();
     for (const r of rr) {

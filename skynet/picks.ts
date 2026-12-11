@@ -16,6 +16,7 @@ import { opt, setup } from "./backtest";
 import { aiTarget, ranked, regimeScale } from "./engine";
 import { addDays, DATA_DIR } from "./feed";
 import { buildCandidates, realMarket, regimeFeatures, targetExpiry, type CandidateMeta } from "./logic";
+import { kyleCandidates } from "./kyle";
 import { getRuleset, withOverrides } from "./rulesets";
 import { loadSectors } from "./sectors";
 
@@ -80,12 +81,14 @@ export async function picksCmd() {
       const ch = feed.chain(s, prev.last);
       const exps = new Set(ch.map((c) => c.expiry).filter((e) => e > prev.last));
       const dv = feed.dollarVolume(s, w.entry);
-      meta[s] = { sector: sectors[s], bigEnough: !!FUNDS[s] || (dv !== null && dv >= o.minDollarVolume), ...feed.ivOn(s, prev.last), weeklies: exps.size >= 2, termRatio: feed.termRatio(s, prev.last) };
+      meta[s] = { sector: sectors[s], bigEnough: !!FUNDS[s] || (dv !== null && dv >= o.minDollarVolume), ...feed.ivOn(s, prev.last), weeklies: exps.size >= 2, termRatio: feed.termRatio(s, prev.last), dollarVolume: dv };
     }
     const expiry = targetExpiry(rs.rules, runDate);
     const quotes: Record<string, OptionQuote[]> = {};
     for (const s of tradable) if (feed.chain(s, prev.last).length) quotes[s] = feed.book(s, prev.last, "put", expiry);
-    const cands = buildCandidates(rs.rules, { runDate, bars, meta, watchlist: [], scanSymbols: stocks, quotes }, rs.levers?.prep).candidates.filter((c) => tradable.includes(c.symbol));
+    const report = buildCandidates(rs.rules, { runDate, bars, meta, watchlist: [], scanSymbols: stocks, quotes }, rs.levers?.prep).candidates;
+    // levers.kyle: Kyle's list (names and strikes) instead of the report's ranking
+    const cands = (rs.levers?.kyle ? kyleCandidates(rs, { runDate, expiry, bars, meta, stocks, quotes }, report) : report).filter((c) => tradable.includes(c.symbol));
 
     const spyC = (feed.barsAsOf("SPY", w.entry, { strict: true, n: 250 }) ?? []).map((b) => b.close);
     const riskOn = regimeScale(rs, { spy: spyC, vix: null, px: {} }) >= 1;

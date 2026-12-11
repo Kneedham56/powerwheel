@@ -1,6 +1,6 @@
 # PowerWheel rules
 
-**Version 2026.12.07.1** · the rules in force. They change often; every change gets a new version and a
+**Version 2026.12.11** · the rules in force. They change often; every change gets a new version and a
 line in the changelog at the bottom.
 
 This file is the plain-words half of the ruleset. The other half is [`src/lib/rules.ts`](../src/lib/rules.ts),
@@ -30,7 +30,7 @@ Margin is for bottoms, not for normal weeks (section 6).
   **Exception: names on Kyle's CORE watchlist in Robinhood**, his high-conviction names. On 2026-12-01 that's TSLA,
   PLTR, SOFI, NBIS, OUST, HOOD, AMD, GOOG and QQQ; of those, only SOFI and OUST are under $20B, so in practice the
   exception covers them (OUST: a swing pattern he trades well, one of his best names in 2026). Every other rule still
-  applies: 12% per ticker, the expiration-week close, one roll, the 10% backstop. Adding a name to CORE counts as a
+  applies: 12% per ticker, the expiration-week close, the 10% backstop. Adding a name to CORE counts as a
   rules change: do it on a calm day, never in the middle of a trade.
 - Idle cash sits in a T-bill fund and doubles as put collateral.
 - Target about **0.5% of the strike per week**. More than 2% a week means the market knows something: check why
@@ -128,11 +128,11 @@ exactly when support breaks, because everyone's stops sit there too.
   last 20% isn't worth a week of risk.
 - **First close below the floor:** close or roll that put the same day. Don't wait for expiration.
 - **Expiration week, below the strike:** a put that closes below its strike in its expiration week gets closed (or
-  its one roll) that day. Assignment is a choice made before Friday, never a default: only on a name that still
+  rolled) that day. Assignment is a choice made before Friday, never a default: only on a name that still
   qualifies (section 3), and only if exposure after the assignment stays within section 6. In 2026, 65 of the 78
   assigned puts had closed below the strike at least once before expiration day.
-- **Rolls:** only for a net credit, down and out. **One roll per trade, then close.** In 2026, rolled puts were still
-  assigned about twice as often as puts that weren't rolled, and the year's two worst trades were rolled puts.
+- **Rolls:** only for a net credit, down and out. There's no cap on how many times a trade rolls (the one-roll limit
+  was dropped in 2026.12.11). Every roll still has to pass the same test: a net credit, down and out.
 - **Assigned shares:** exit on a close-based stop (a close below the prior day's low after the bounce stalls, or a
   close below the floor), then sell puts lower if the setup is still good. Shares in a Downtrend two Sundays in a row
   get sold on the next green day.
@@ -191,13 +191,18 @@ are a choice rather than a rule, the AI makes its own choice and the race shows 
   stop starts 7 days after the assignment, so the shares get one week of covered calls. Otherwise a covered call at or
   above both the cost and one expected move over the price, when it pays 0.2% or more. Kyle mostly skips covered calls;
   the AI uses them so the race can show whether they help.
-- **Section 7's 2026.12.01 additions are Kyle's** (the expiration-week close, one roll, the 10% backstop). The AI
+- **Section 7's 2026.12.01 additions are Kyle's** (the expiration-week close, the 10% backstop). The AI
   doesn't roll and keeps the floor stop above, so the race shows whether they help.
 
 ---
 
 ## Changelog
 
+- **2026.12.11:** dropped "one roll per trade, then close" (section 7), on Kyle's call. Rolls still need a net
+  credit, down and out, but a trade may roll as often as that holds. A Skynet replay of 2018–2026 (Kyle's Friday rule:
+  roll an in-the-money put that fails Sunday's checks, else close) found no difference beyond noise between allowing
+  0, 1, 2, 3 or unlimited rolls; the first roll is where nearly all rolls happen. Nothing in `rules.ts` changed but
+  the version.
 - **2026.12.07.1:** the tech-bottom checklist (section 8) moves with the chart. The fixed levels from mid-November
   (SMH 448, HYG 77.50, TLT 80.20) went stale: SMH broke 448, so its check couldn't pass until January even on a
   recovery. Now: a higher low on SMH (last 20 sessions vs the 40 before), and SMH, HYG and TLT closing above their

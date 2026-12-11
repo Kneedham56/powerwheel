@@ -10,6 +10,7 @@
  */
 import type { AI, RULES } from "../src/lib/rules";
 import type { HoldLevers } from "./hold";
+import type { KyleLevers } from "./kyle";
 import type { LongLevers } from "./longs";
 import type { LeapLevers } from "./leaps";
 import type { PortfolioLevers } from "./portfolio";
@@ -117,6 +118,14 @@ export interface Levers {
    * week at the highest strike (at or over this one and the cost) that still nets a credit; otherwise let it be called.
    */
   fridayRollCalls?: boolean;
+  /**
+   * The most times one put may be rolled by the Friday decide rule (the live rules had "one roll per trade, then close"
+   * until 2026.12.11). A put that would roll again is bought back instead. Missing = no limit (what fridayDecide always
+   * did). On 2018–2026, 0, 1, 2, 3 and unlimited were within noise of each other, so Kyle dropped the live limit.
+   */
+  maxRolls?: number;
+  /** Kyle's picks (src/lib/kyle-picks.ts) as the Sunday list: names and strikes from his list (skynet/kyle.ts). */
+  kyle?: KyleLevers;
   /** Swing trading (skynet/swing.ts): buy shares low and sell them high from the same Sunday report, alone ("only") or beside the wheel ("add"). */
   swing?: SwingLevers;
   /** Buy and hold (skynet/hold.ts): the cash in the best-ranked names, sold only for a better one; alone ("only") or with the wheel on the margin above it ("add"). */
@@ -277,7 +286,7 @@ export const ETFS: string[] = [
   "XLU", "XLV", "XLY", "XME", "XOP", "XRT", "YANG", "YINN", "ZSL"
 ];
 
-export const USED_NAMES = ["Kindred", "Nasus", "Azir", "Veigar", "Talon", "Zed", "Braum", "Ornn", "Jhin", "Xayah", "Zilean", "Lux", "Taric", "Ashe", "Varus", "Shen", "Nautilus", "Seraphine", "Sivir", "Kayle", "Morgana"]; // Sivir: renamed Seraphine before use (Kyle, Nov 30) // Nautilus: the TSLA covered-call rule in skynet/cc-study.ts (a study, not an engine ruleset)
+export const USED_NAMES = ["Kindred", "Nasus", "Azir", "Veigar", "Talon", "Zed", "Braum", "Ornn", "Jhin", "Xayah", "Zilean", "Lux", "Taric", "Ashe", "Varus", "Shen", "Nautilus", "Seraphine", "Sivir", "Kayle", "Morgana", "Nami"]; // Sivir: renamed Seraphine before use (Kyle, Nov 30) // Nautilus: the TSLA covered-call rule in skynet/cc-study.ts (a study, not an engine ruleset)
 
 /** The first Skynet ruleset: the live RULES and AI as of RULES_VERSION 2026.11.16.1, unchanged. */
 export const KINDRED: Ruleset = {
@@ -724,7 +733,23 @@ export const MORGANA: Ruleset = {
   levers: { ...AZIR.levers, riskOffScale: 0.5 },
 };
 
-export const RULESETS: Record<string, Ruleset> = { kindred: KINDRED, "kindred-roc1": KINDRED_ROC1, nasus: NASUS, azir: AZIR, veigar: VEIGAR, talon: TALON, zed: ZED, braum: BRAUM, ornn: ORNN, jhin: JHIN, xayah: XAYAH, zilean: ZILEAN, lux: LUX, taric: TARIC, ashe: ASHE, varus: VARUS, shen: SHEN, seraphine: SERAPHINE, kayle: KAYLE, morgana: MORGANA };
+/**
+ * Nami: Azir trading Kyle's picks (2026-12-11). The Sunday list and each name's strike come from Kyle's second list
+ * on /prep (src/lib/kyle-picks.ts, KYLE-2026.12.11.2: the furthest-out strike paying 0.8% a week, 1% on a top setup,
+ * 0.6% on safe and boring names, delta ≤ 0.20 or 0.25/0.30 for the stretch and boring tiers, outside the danger zone
+ * under the 20-day low, ranked by tier then cushion in expected moves, up to 30 names). Market caps and earnings dates
+ * have stand-ins (skynet/kyle.ts). Everything Monday to Friday is Azir's: same account, sizing, caps and share handling.
+ */
+export const NAMI: Ruleset = {
+  ...AZIR,
+  name: "Nami",
+  parent: "Azir",
+  created: "2026-12-11",
+  note: "Azir trading Kyle's picks (KYLE-2026.12.11.2): his list's names and strikes instead of Azir's report.",
+  levers: { ...AZIR.levers, kyle: { sizeTop: 250, minPrice: 10, qualityTop: 100, earningsTerm: 1.05 } },
+};
+
+export const RULESETS: Record<string, Ruleset> = { kindred: KINDRED, "kindred-roc1": KINDRED_ROC1, nasus: NASUS, azir: AZIR, veigar: VEIGAR, talon: TALON, zed: ZED, braum: BRAUM, ornn: ORNN, jhin: JHIN, xayah: XAYAH, zilean: ZILEAN, lux: LUX, taric: TARIC, ashe: ASHE, varus: VARUS, shen: SHEN, seraphine: SERAPHINE, kayle: KAYLE, morgana: MORGANA, nami: NAMI };
 
 export function getRuleset(name: string): Ruleset {
   const r = RULESETS[name.toLowerCase()];
