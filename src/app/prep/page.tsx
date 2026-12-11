@@ -7,6 +7,7 @@ import { loadPrep, type LogRow, loadSkynetPicks, type SkynetPicks } from "@/lib/
 import { buildBrief, type Brief, type CalendarItem, type CandidateRow, type Check, type SundayReport, type WatchLevel, type WednesdayReport } from "@/lib/prep";
 import { errorsOf, warningsOf, type FactCheck } from "@/lib/prep-check";
 import { dayLabel } from "@/lib/rules";
+import { KylePicks } from "@/components/prep/KylePicks";
 
 // Public page: market and watchlist data only (see proxy.ts). Nothing here may describe an account.
 
@@ -116,7 +117,7 @@ function SkynetPicksCard({ p }: { p: SkynetPicks }) {
 
 export default async function PrepPage({ searchParams }: PageProps<"/prep">) {
   const sp = await searchParams;
-  const { sunday, wednesday, weeks, log } = await loadPrep(param(sp, "week"));
+  const { sunday, wednesday, weeks, log, kyleLog } = await loadPrep(param(sp, "week"));
   const picks = await loadSkynetPicks(param(sp, "week") ?? undefined);
 
   if (!sunday) {
@@ -133,6 +134,7 @@ export default async function PrepPage({ searchParams }: PageProps<"/prep">) {
     ["hurry", "In a hurry"],
     wednesday && ["midweek", "Midweek check"],
     ["picks", "Top picks"],
+    r.kyle && ["kyle", "Kyle's picks"],
     ["this-week", "This week"],
     ["weather", "Market weather"],
     ["last-week", "Last week"],
@@ -164,6 +166,7 @@ export default async function PrepPage({ searchParams }: PageProps<"/prep">) {
       {wednesday && <Midweek w={wednesday} />}
 
       <Picks r={r} />
+      {r.kyle && <KylePicks k={r.kyle} log={kyleLog} />}
       <ThisWeek r={r} showRead={!!r.narrative.brief} />
       <Weather r={r} />
       <LastWeek r={r} log={log} />
@@ -240,6 +243,19 @@ function Hurry({ b, w }: { b: Brief; w: WednesdayReport | null }) {
                 {b.picks.map((p) => (
                   <a key={p.symbol} href="#picks" className="rounded-md border border-border px-2 py-1 text-xs tabular-nums hover:border-accent">
                     <span className="font-semibold">{p.symbol}</span> {px(p.strike)}p · {pctU(p.premium_weekly, 2)}/wk · {pctU(p.cushion)} cushion
+                  </a>
+                ))}
+              </div>
+            )}
+            {b.kyle && b.kyle.length > 0 && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-muted">Kyle&apos;s picks:</span>
+                {b.kyle.map((p) => (
+                  <a key={p.symbol} href="#kyle" className="rounded-md border border-border px-2 py-1 text-xs tabular-nums hover:border-accent">
+                    <span className="font-semibold">{p.symbol}</span> {px(p.strike)}p · {pctU(p.roc, 2)}/wk · {pctU(p.otm)} out
+                    {p.cushion_em !== null ? ` · ${p.cushion_em.toFixed(1)} EM` : ""}
+                    {p.tier === "top" ? " · top" : ""}
+                    {p.earnings ? " · earnings" : ""}
                   </a>
                 ))}
               </div>
@@ -390,6 +406,19 @@ function Midweek({ w }: { w: WednesdayReport }) {
                 {w.picks.map((p) => (
                   <Pill key={p.symbol} cls={p.status === "safe" ? "bg-gain/15 text-gain" : p.status === "close" ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : p.status === "under" ? "bg-loss/15 text-loss" : undefined}>
                     {p.symbol} {p.strike}p · {p.status === "under" ? "under the strike" : p.status === "close" ? "within 1 ATR" : p.status === "safe" ? `${pctU(p.cushion)} cushion` : "no price"}
+                  </Pill>
+                ))}
+              </div>
+            </div>
+          )}
+          {w.kyle_picks && w.kyle_picks.length > 0 && (
+            <div className="card">
+              <h3 className="mb-2 text-sm font-medium">Sunday&apos;s Kyle picks</h3>
+              <div className="flex flex-wrap gap-1.5">
+                {w.kyle_picks.map((p) => (
+                  <Pill key={p.symbol} cls={p.status === "safe" ? "bg-gain/15 text-gain" : p.status === "close" ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : p.status === "under" ? "bg-loss/15 text-loss" : undefined}>
+                    {p.symbol} {p.strike}p ·{" "}
+                    {p.status === "under" ? "under the strike" : p.status === "close" ? "within 1 ATR" : p.status === "safe" ? `${pctU(p.cushion)} cushion${p.cushion_em !== null ? `, ${p.cushion_em.toFixed(1)} EM` : ""}` : "no price"}
                   </Pill>
                 ))}
               </div>

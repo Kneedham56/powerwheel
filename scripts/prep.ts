@@ -6,7 +6,7 @@
  *
  *   npm run prep -- scans --watchlist wl.json             # preview_scan arguments to run (metadata + universe)
  *   npm run prep -- symbols --watchlist wl.json --scan <universe.json>   # what to fetch daily bars for
- *   npm run prep -- quote-plan <manifest.json>            # which puts to quote, at which expiry and strikes
+ *   npm run prep -- quote-plan <manifest.json>            # which puts to quote, at which expiry and strikes (+ Kyle's list)
  *   npm run prep -- context <manifest.json>               # facts to write the narrative from
  *   npm run prep -- build <manifest.json> [--dry-run]     # fact-check, settle last week's picks, save the report, log picks
  *   npm run prep -- review-pack <manifest.json>           # what the reviewer reads (docs/PREP-FACTCHECK.md)
@@ -41,6 +41,7 @@ import {
   type WednesdayNarrative,
 } from "../src/lib/prep";
 import { FUNDS, RULES, RULES_VERSION, type Bar } from "../src/lib/rules";
+import { KYLE_VERSION, kylePlan } from "../src/lib/kyle-picks";
 import { FRED_SERIES, crossCheck, errorsOf, factCheck, parseFredCsv, warningsOf, type CrossSource, type FactCheck, type FactIssue } from "../src/lib/prep-check";
 import { num, parseBars, parseOptions, readAnswer, type Any } from "./answers";
 
@@ -111,6 +112,8 @@ interface Manifest {
   universe_scan?: string;
   earnings?: string[];
   options?: string[];
+  /** extra put quotes for Kyle's picks (quote-plan's `kyle` part); the live picks never see them */
+  kyle_options?: string[];
   narrative?: string;
   /** the reviewer's verdict (docs/PREP-FACTCHECK.md), saved with the fact-check */
   review?: string;
@@ -146,6 +149,7 @@ function sundayInputs(path: string, withNarrative: boolean) {
     scanSymbols: universe,
     earnings: parseEarnings(list(m.earnings)),
     quotes: parseOptions(list(m.options)),
+    kyleQuotes: parseOptions(list(m.kyle_options)),
     narrative: withNarrative && m.narrative && existsSync(at(m.narrative)) ? (JSON.parse(readFileSync(at(m.narrative), "utf8")) as SundayNarrative) : emptyNarrative(),
   };
 }
@@ -303,7 +307,7 @@ async function cmdSymbols(args: string[]) {
   const watch: WatchItem[] = wl ? JSON.parse(readFileSync(wl, "utf8")) : [];
   const scan = opt(args, "--scan");
   const universe = scan ? scanRows([scan]).map((r) => r.ticker as string) : [];
-  const open = await openPicks();
+  const open = [...(await openPicks("pick_log")), ...(await openPicks("kyle_pick_log"))];
   const symbols = [...new Set([...baseSymbols(), ...watch.map((w) => w.symbol), ...universe, ...open.map((p) => p.symbol)])];
   printBatches(symbols, 420);
 }
@@ -317,7 +321,21 @@ function printBatches(symbols: string[], daysBack: number) {
 
 function cmdQuotePlan(path: string) {
   const inp = sundayInputs(path, false);
-  console.log(JSON.stringify(quotePlan(inp), null, 2));
+  const plan = quotePlan(inp);
+  const kyle = kylePlan({ ...inp, expiry: plan.expiry });
+  console.log(
+    JSON.stringify(
+      {
+        ...plan,
+        kyle: {
+          note: "Kyle's picks: quote every listed put from max_strike down to min_strike at the same expiry (at most 12 per symbol, spread evenly); save them as kyle_quotes.json, listed under kyle_options.",
+          symbols: kyle,
+        },
+      },
+      null,
+      2,
+    ),
+  );
 }
 
 async function cmdContext(path: string) {
@@ -336,11 +354,21 @@ async function cmdBuild(path: string, dryRun: boolean, force: boolean) {
   printIssues(report.fact_check);
   const errs = errorsOf(report.fact_check).length;
   if (errs && !dryRun && !force) throw new Error(`${errs} fact-check errors: fix the narrative and build again (or --force to save with them shown on the page)`);
-  const settled = await settleOpenPicks(inp.bars, dryRun);
+  const settled = await settleOpenPicks(inp.bars, dryRun, "pick_log");
+  const settledKyle = await settleOpenPicks(inp.bars, dryRun, "kyle_pick_log");
   console.log(`rules ${RULES_VERSION} · week of ${report.week_of} · data through ${report.as_of} · expiry ${report.expiry}`);
   console.log(`${report.candidates.length} names ranked, ${report.picks.length} picks${report.baseline ? " + SPY baseline" : ""}`);
   for (const p of report.picks) console.log(`  ${p.rank}. ${p.symbol} ${p.strike}p ${p.expiry} mid ${p.mid.toFixed(3)} (${(p.premium_weekly * 100).toFixed(2)}%/wk) score ${p.score}`);
-  console.log(`settled ${settled} logged picks from earlier weeks`);
+  const k = report.kyle;
+  if (k) {
+    console.log(`Kyle's picks (${KYLE_VERSION}): ${k.checked} names tested, ${k.picks.length} on the list, ${k.more.length} more pay safely${k.smh_under_50 ? ", SMH under its 50-day" : ""}`);
+    for (const p of k.picks)
+      console.log(
+        `  ${p.rank}. ${p.symbol} ${p.level.strike}p ${p.level.expiry} mid ${p.level.mid.toFixed(2)} (${(p.level.roc * 100).toFixed(2)}%/wk, ${(p.level.otm * 100).toFixed(1)}% out, delta ${p.level.delta?.toFixed(2) ?? "?"}, ${p.level.cushion_em ?? "?"} EM) ${p.tier}${p.earnings ? ` · earnings ${p.earnings}` : ""}`,
+      );
+    for (const d of k.dropped.filter((x) => x.live_pick)) console.log(`  not on it: ${d.symbol}: ${d.reason}`);
+  }
+  console.log(`settled ${settled} logged picks and ${settledKyle} of Kyle's picks from earlier weeks`);
   if (dryRun) {
     console.log(errs ? `dry run: nothing saved; fix the ${errs} fact-check errors before saving` : "dry run: nothing saved");
     return;
@@ -361,7 +389,29 @@ async function cmdBuild(path: string, dryRun: boolean, force: boolean) {
     const { error: e2 } = await client.from("pick_log").insert(logs);
     if (e2) throw new Error(e2.message);
   }
-  console.log(`saved report ${row.id} and logged ${logs.length} puts`);
+  let kyleLogged = 0;
+  if (report.kyle?.picks.length) {
+    await client.from("kyle_pick_log").delete().eq("report_id", row.id).is("settled_at", null);
+    const rows = report.kyle.picks.map((p) => ({
+      report_id: row.id,
+      week_of: report.week_of,
+      kyle_version: report.kyle!.version,
+      rank: p.rank,
+      symbol: p.symbol,
+      tier: p.tier,
+      target: p.level.target,
+      strike: p.level.strike,
+      expiration: p.level.expiry,
+      premium: p.level.mid,
+      underlying: p.last,
+      delta: p.level.delta,
+      cushion_em: p.level.cushion_em,
+    }));
+    const { error: e3 } = await client.from("kyle_pick_log").insert(rows);
+    if (e3) console.error(`! could not log Kyle's picks (is migration 0007 applied?): ${e3.message}`);
+    else kyleLogged = rows.length;
+  }
+  console.log(`saved report ${row.id} and logged ${logs.length} puts + ${kyleLogged} of Kyle's picks`);
 }
 
 async function latestSunday(): Promise<SundayReport> {
@@ -418,24 +468,26 @@ interface OpenPick {
   expiration: string;
 }
 
-async function openPicks(): Promise<OpenPick[]> {
+type LogTable = "pick_log" | "kyle_pick_log";
+
+async function openPicks(table: LogTable): Promise<OpenPick[]> {
   try {
     const client = createAdminClient();
-    const { data, error } = await client.from("pick_log").select("id, symbol, strike, premium, expiration").is("settled_at", null);
+    const { data, error } = await client.from(table).select("id, symbol, strike, premium, expiration").is("settled_at", null);
     if (error) throw new Error(error.message);
     return (data ?? []).map((p) => ({ ...p, strike: Number(p.strike), premium: Number(p.premium) }));
   } catch (e) {
-    console.error(`(could not read the pick log: ${(e as Error).message})`);
+    console.error(`(could not read ${table}: ${(e as Error).message})`);
     return [];
   }
 }
 
 /** Settles logged puts whose expiration has passed, using the close on expiration day. */
-async function settleOpenPicks(bars: Record<string, Bar[]>, dryRun: boolean) {
+async function settleOpenPicks(bars: Record<string, Bar[]>, dryRun: boolean, table: LogTable) {
   const today = todayPt();
   let n = 0;
   const client = dryRun ? null : createAdminClient();
-  for (const p of await openPicks()) {
+  for (const p of await openPicks(table)) {
     if (p.expiration >= today) continue;
     const close = closeOn(bars[p.symbol], p.expiration);
     if (close === null || !bars[p.symbol]?.some((b) => b.date === p.expiration)) {
@@ -444,10 +496,10 @@ async function settleOpenPicks(bars: Record<string, Bar[]>, dryRun: boolean) {
     }
     const s = settle(p, close);
     n++;
-    console.log(`  ${p.symbol} ${p.strike}p ${p.expiration}: close ${close.toFixed(2)} → ${s.outcome}, ${s.pnl >= 0 ? "+" : ""}${s.pnl} per contract`);
+    console.log(`  ${table === "kyle_pick_log" ? "Kyle: " : ""}${p.symbol} ${p.strike}p ${p.expiration}: close ${close.toFixed(2)} → ${s.outcome}, ${s.pnl >= 0 ? "+" : ""}${s.pnl} per contract`);
     if (client) {
       const { error } = await client
-        .from("pick_log")
+        .from(table)
         .update({ close_at_expiry: close, outcome: s.outcome, pnl: s.pnl, roc: s.roc, settled_at: new Date().toISOString() })
         .eq("id", p.id);
       if (error) throw new Error(error.message);
