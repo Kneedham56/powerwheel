@@ -210,6 +210,7 @@ export function ranked(rs: Ruleset, cands: CandidateRow[]) {
 
 export function aiTarget(rs: Ruleset, c: CandidateRow) {
   const base = c.target_strike!;
+  if (rs.levers?.kyle) return base; // levers.kyle: the strike on Kyle's list, no aggressive tilt
   if (c.exp_move === null || (c.score ?? 0) < rs.ai.strike.aggressiveMinScore || c.group_quadrant !== "Leading") return base;
   const near = c.last - rs.ai.strike.aggressiveMoves * c.exp_move;
   return c.floor !== null && near <= c.floor ? base : Math.max(base, near);
@@ -608,7 +609,12 @@ function fridayDecide(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, in
     const lot = s.lots.find((l) => l.symbol === x.symbol);
     const book = (isPut ? D.next.puts : D.next.calls)[x.symbol] ?? [];
     const credit = (q: OptionQuote) => midOf(q) !== null && sellFill(rs, q) - buy >= 0.01;
-    const roll = isPut
+    // levers.maxRolls: a put already rolled that many times is closed instead (bought back)
+    const rolls = ((s as RaceState & { rolls?: Record<string, number> }).rolls ??= {});
+    const capped = isPut && rs.levers?.maxRolls !== undefined && (rolls[x.id] ?? 0) >= rs.levers.maxRolls;
+    const roll = capped
+      ? undefined
+      : isPut
       ? book.filter((q) => q.expiry === D.next.expiry && q.strike <= x.strike + 1e-9 && realMarket(rs.rules, q) && credit(q)).sort((a, b) => a.strike - b.strike)[0]
       : book
           .filter((q) => q.expiry === D.next.expiry && q.strike >= x.strike - 1e-9 && q.strike >= (lot?.cost ?? 0) - 1e-9 && realMarket(rs.rules, q) && credit(q))
@@ -620,11 +626,17 @@ function fridayDecide(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, in
     const base = { symbol: x.symbol, type: x.type, strike: x.strike, expiration: x.expiration, qty: x.contracts, price: buy, cash: cashOut, position_id: x.id };
     if (!roll) {
       const kept = (x.price - buy) * 100 * x.contracts;
-      L.add("Bought back", { ...base, note: `Closed at ${r2(c)}, under the strike and failing Sunday's checks; no roll for a credit, bought back (${kept >= 0 ? "kept" : "lost"} ${usd(Math.abs(kept))})` });
+      const why = capped ? `already rolled ${rolls[x.id]} time${rolls[x.id] === 1 ? "" : "s"}, closed` : "no roll for a credit, bought back";
+      delete rolls[x.id];
+      L.add("Bought back", { ...base, note: `Closed at ${r2(c)}, under the strike and failing Sunday's checks; ${why} (${kept >= 0 ? "kept" : "lost"} ${usd(Math.abs(kept))})` });
       continue;
     }
     const px = sellFill(rs, roll);
     const id = L.id("o");
+    if (isPut) {
+      rolls[id] = (rolls[x.id] ?? 0) + 1;
+      delete rolls[x.id];
+    }
     s.options.push({ id, type: x.type, symbol: x.symbol, theme: x.theme, strike: roll.strike, expiration: roll.expiry, contracts: x.contracts, price: px, opened: inp.date, week: s.week, setup: `Rolled from ${x.strike}` });
     const cashIn = px * 100 * x.contracts - o.fees * x.contracts;
     s.cash += cashIn;

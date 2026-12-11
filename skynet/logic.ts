@@ -253,6 +253,8 @@ export interface CandidateMeta {
   optionsVolume?: number | null;
   /** Skynet only: front-week ATM IV ÷ the next expiry's (feed.termRatio), the earnings stand-in */
   termRatio?: number | null;
+  /** Skynet only: 20-day average dollar volume (levers.kyle's market-cap stand-in) */
+  dollarVolume?: number | null;
 }
 
 export interface CandidateInputs {
