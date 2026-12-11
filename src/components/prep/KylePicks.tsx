@@ -171,3 +171,61 @@ export function KylePicks({ k, log }: { k: KyleReport; log: KyleLogRow[] }) {
     </section>
   );
 }
+
+// ---------------------------------------------------------------------------
+// The same strike, as cells in the watchlist table (one row per candidate)
+
+export const KYLE_COLUMNS = ["Kyle: sell", "Pays /wk", "Out of the money", "Delta", "Cushion (EM)", "Kyle tier", "Notes"];
+
+const OUT_WORDS: Record<string, string> = { out: "Not a Kyle name", history: "No data", unquoted: "Not quoted", close: "Too close", nopay: "Doesn't pay" };
+
+export function KyleCells({ k, symbol }: { k: KyleReport; symbol: string }) {
+  const td = "px-2 py-1.5 text-right";
+  const row = k.picks.find((p) => p.symbol === symbol) ?? k.more.find((p) => p.symbol === symbol);
+  if (row) {
+    const l = row.level;
+    const notes = [row.setup, ...row.flags.filter((f) => !f.startsWith("Safe weeks only"))].filter(Boolean) as string[];
+    return (
+      <>
+        <td className={`${td} whitespace-nowrap font-medium`}>
+          {row.rank !== null && <span className="mr-1 text-xs text-accent">#{row.rank}</span>}
+          {px(l.strike)}p
+        </td>
+        <td className={td}>{pctU(l.roc, 2)}</td>
+        <td className={td}>{pctU(l.otm)}</td>
+        <td className={td}>{l.delta === null ? "—" : l.delta.toFixed(2)}</td>
+        <td className={td}>{l.cushion_em === null ? "—" : l.cushion_em.toFixed(1)}</td>
+        <td className="px-2 py-1.5">
+          <Pill cls={TIER[row.tier].cls}>{TIER[row.tier].label}</Pill>
+        </td>
+        <td className="max-w-56 px-2 py-1.5 text-xs">
+          {notes.map((n) => (
+            <div key={n} className={n.startsWith("Earnings") ? "text-accent" : n.startsWith("Flush") || n.startsWith("Chips") ? "text-gain" : "text-amber-600 dark:text-amber-400"}>
+              {n}
+            </div>
+          ))}
+        </td>
+      </>
+    );
+  }
+  const d = k.dropped.find((x) => x.symbol === symbol);
+  const n = d?.need;
+  const est = n?.estimated ? "~" : "";
+  // "too close": the strike that pays 0.8% is over the delta cap; an estimate under the cap only lacked quotes
+  const tooClose = !!n && (n.delta ?? 0) > KYLE.maxDelta.base;
+  const tone = tooClose ? "text-loss" : "text-muted";
+  const label = !d ? "—" : d.kind === "unquoted" && n && !tooClose ? "Not quoted" : d.kind === "unquoted" || d.kind === "nopay" ? (tooClose ? "Too close" : OUT_WORDS[d.kind]) : (OUT_WORDS[d.kind ?? ""] ?? "Off the list");
+  return (
+    <>
+      <td className={`${td} ${tone}`}>{n?.strike ? `${px(n.strike)}p` : "—"}</td>
+      <td className={`${td} ${tone}`}>{n ? `${est}${pctU(n.target)}` : "—"}</td>
+      <td className={`${td} ${tone}`}>{n ? `${est}${pctU(n.otm)}` : "—"}</td>
+      <td className={`${td} ${tone}`}>{n?.delta === null || !n ? "—" : `${est}${n.delta.toFixed(2)}`}</td>
+      <td className={`${td} ${tone}`}>{n?.cushion_em === null || !n ? "—" : `${est}${n.cushion_em.toFixed(1)}`}</td>
+      <td className="px-2 py-1.5">
+        <Pill cls={tooClose ? "bg-loss/15 text-loss" : undefined}>{label}</Pill>
+      </td>
+      <td className="max-w-56 px-2 py-1.5 text-xs text-muted">{d ? (d.kind === "out" || d.kind === "history" ? d.reason : n?.estimated ? "Estimated from the 30-day IV" : "") : ""}</td>
+    </>
+  );
+}

@@ -119,6 +119,10 @@ export interface KyleDropped {
   symbol: string;
   reason: string;
   live_pick?: boolean;
+  /** why, as a tag: not a Kyle name, no data, not quoted, the paying strike is too close, or nothing pays (added 2026-12-11) */
+  kind?: "out" | "history" | "unquoted" | "close" | "nopay";
+  /** what 0.8% would take: the quoted strike (too close), or an estimate from the 30-day IV (strike null) */
+  need?: { strike: number | null; target: number; otm: number; delta: number | null; cushion_em: number | null; estimated: boolean };
 }
 
 export interface KyleReport {
@@ -196,9 +200,9 @@ function universe(inp: KyleInputs) {
     const m = inp.meta[symbol] ?? {};
     const core = list === KYLE.coreList;
     const cap = m.marketCap ?? null;
-    if (FUNDS[symbol] && !core) return out.push({ symbol, reason: "A sector fund, not a CORE name." });
-    if (!core && source === "Watchlist" && (cap ?? 0) < KYLE.minMarketCap) return out.push({ symbol, reason: "Under $20B and not on CORE: no new puts on small speculative names." });
-    if (!core && source === "Scan" && cap !== null && cap < KYLE.minMarketCap) return out.push({ symbol, reason: "Under $20B." });
+    if (FUNDS[symbol] && !core) return out.push({ symbol, kind: "out", reason: "A sector fund, not a CORE name." });
+    if (!core && source === "Watchlist" && (cap ?? 0) < KYLE.minMarketCap) return out.push({ symbol, kind: "out", reason: "Under $20B and not on CORE: no new puts on small speculative names." });
+    if (!core && source === "Scan" && cap !== null && cap < KYLE.minMarketCap) return out.push({ symbol, kind: "out", reason: "Under $20B." });
     names.push({ symbol, source, list, quality: core || (cap ?? 0) >= KYLE.qualityMarketCap, theme: FUNDS[symbol]?.theme ?? m.sector ?? "Other", name: FUNDS[symbol]?.name ?? m.name ?? symbol });
   };
   for (const w of inp.watchlist) add(w.symbol, "Watchlist", w.list ?? "");
@@ -292,6 +296,16 @@ function search(qs: OptionQuote[], target: number, cap: number, c: Ctx) {
   return { level, ok: level.delta !== null ? level.delta <= cap + 1e-9 : (level.cushion_em ?? 0) >= 0.85 };
 }
 
+/** What 0.8% would take by the 30-day IV (no skew, so real puts usually pay a little more out of the money). */
+function estimate(c: Ctx): KyleDropped["need"] | undefined {
+  if (!c.vol) return undefined;
+  const k = strikeForRoc(c.t.last, c.vol, c.years, KYLE.roc.base);
+  if (k === null) return undefined;
+  return { strike: null, target: KYLE.roc.base, otm: r4(1 - k / c.t.last), delta: r4(bsPutDelta(c.t.last, k, c.vol, c.years)), cushion_em: c.em ? r2((c.t.last - k) / c.em) : null, estimated: true };
+}
+
+const needOf = (l: KyleLevel): KyleDropped["need"] => ({ strike: l.strike, target: l.target, otm: l.otm, delta: l.delta, cushion_em: l.cushion_em, estimated: false });
+
 /** Plain-words estimate from the 30-day IV, for names whose quotes can't say. */
 function estimateWords(c: Ctx) {
   if (!c.vol) return null;
@@ -318,7 +332,7 @@ export function buildKyle(inp: KyleInputs): KyleReport {
     const bars = inp.bars[n.symbol];
     const t = bars && bars.length > 20 ? techAt(bars) : null;
     if (!t) {
-      dropped.push({ symbol: n.symbol, reason: "Not enough price history." });
+      dropped.push({ symbol: n.symbol, kind: "history", reason: "Not enough price history." });
       continue;
     }
     const m = inp.meta[n.symbol] ?? {};
@@ -328,7 +342,7 @@ export function buildKyle(inp: KyleInputs): KyleReport {
     const qs = all.filter((q) => q.expiry === inp.expiry || all.every((x) => x.expiry !== inp.expiry));
     if (!qs.length) {
       const est = estimateWords(c);
-      dropped.push({ symbol: n.symbol, reason: `Not quoted this week${est ? `; ${est}` : ""}.` });
+      dropped.push({ symbol: n.symbol, kind: "unquoted", need: estimate(c), reason: `Not quoted this week${est ? `; ${est}` : ""}.` });
       continue;
     }
     checked++;
@@ -356,7 +370,13 @@ export function buildKyle(inp: KyleInputs): KyleReport {
               const e = estimateWords(c);
               return e ? `; ${e}` : "";
             })()}`;
-      dropped.push({ symbol: n.symbol, reason: why.charAt(0).toUpperCase() + why.slice(1) + "." });
+      const near = base ?? safe;
+      dropped.push({
+        symbol: n.symbol,
+        kind: near ? "close" : "nopay",
+        need: near ? needOf(near.level) : estimate(c),
+        reason: why.charAt(0).toUpperCase() + why.slice(1) + ".",
+      });
       continue;
     }
 
@@ -409,7 +429,7 @@ export function buildKyle(inp: KyleInputs): KyleReport {
   for (const s of live) {
     const d = dropped.find((x) => x.symbol === s);
     if (d) d.live_pick = true;
-    else if (!rows.some((r) => r.symbol === s)) dropped.push({ symbol: s, reason: "Not in Kyle's universe (a fund, or no data).", live_pick: true });
+    else if (!rows.some((r) => r.symbol === s)) dropped.push({ symbol: s, kind: "out", reason: "Not in Kyle's universe (a fund, or no data).", live_pick: true });
   }
   dropped.sort((a, b) => Number(!!b.live_pick) - Number(!!a.live_pick) || a.symbol.localeCompare(b.symbol));
 

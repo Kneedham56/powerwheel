@@ -7,7 +7,7 @@ import { loadPrep, type LogRow, loadSkynetPicks, type SkynetPicks } from "@/lib/
 import { buildBrief, type Brief, type CalendarItem, type CandidateRow, type Check, type SundayReport, type WatchLevel, type WednesdayReport } from "@/lib/prep";
 import { errorsOf, warningsOf, type FactCheck } from "@/lib/prep-check";
 import { dayLabel } from "@/lib/rules";
-import { KylePicks } from "@/components/prep/KylePicks";
+import { KylePicks, KyleCells, KYLE_COLUMNS } from "@/components/prep/KylePicks";
 
 // Public page: market and watchlist data only (see proxy.ts). Nothing here may describe an account.
 
@@ -171,7 +171,7 @@ export default async function PrepPage({ searchParams }: PageProps<"/prep">) {
       <Weather r={r} />
       <LastWeek r={r} log={log} />
       <Rotation r={r} b={brief} />
-      <Watchlist rows={r.candidates} read={r.narrative.plain_read.watchlist} />
+      <Watchlist rows={r.candidates} read={r.narrative.plain_read.watchlist} kyle={r.kyle} />
       {picks && <SkynetPicksCard p={picks} />}
       <Scoreboard log={log} />
       <FactCheckPanel fc={r.fact_check ?? null} />
@@ -804,12 +804,20 @@ function Rotation({ r, b }: { r: SundayReport; b: Brief }) {
 
 // ---------------------------------------------------------------------------
 
-function Watchlist({ rows, read }: { rows: CandidateRow[]; read: string }) {
+function Watchlist({ rows, read, kyle }: { rows: CandidateRow[]; read: string; kyle?: SundayReport["kyle"] }) {
+  // with Kyle's list (reports from 2026-12-13 on) the columns after "Last" are his strike; older reports keep the trend columns
+  const head = kyle
+    ? ["Name", "Score", "Put call", "Trend", "Group", "Last", ...KYLE_COLUMNS]
+    : ["Name", "Score", "Put call", "Trend", "Group", "Last", "Week", "4 wk vs SPY", "13 wk vs SPY", "vs 50-day", "vs 200-day", "Band", "IV", "IV rank", "1-wk move", "Target strike", "vs your target"];
   return (
     <Section
       id="watchlist"
       title="Watchlist"
-      note="The watchlist plus any scan name or fund that qualifies as a pick this week, ranked by score. Names that can't be a pick this week keep their put call and sit below."
+      note={
+        kyle
+          ? "The watchlist plus any scan name or fund that qualifies as a pick this week, ranked by score. Names that can't be a pick this week keep their put call and sit below. The columns after Last are Kyle's strike: the furthest-out put paying his target, or what 0.8% would take when it's too close (~ = estimated from the 30-day IV)."
+          : "The watchlist plus any scan name or fund that qualifies as a pick this week, ranked by score. Names that can't be a pick this week keep their put call and sit below."
+      }
     >
       {read && <p className="card max-w-3xl text-sm">{read}</p>}
       <More label={`The full table (${rows.length} names)`}>
@@ -817,7 +825,7 @@ function Watchlist({ rows, read }: { rows: CandidateRow[]; read: string }) {
         <table className="w-full text-sm tabular-nums">
           <thead>
             <tr className="border-b border-border text-left text-xs text-muted">
-              {["Name", "Score", "Put call", "Trend", "Group", "Last", "Week", "4 wk vs SPY", "13 wk vs SPY", "vs 50-day", "vs 200-day", "Band", "IV", "IV rank", "1-wk move", "Target strike", "vs your target"].map((h) => (
+              {head.map((h) => (
                 <th key={h} className="whitespace-nowrap px-2 py-2 font-medium">
                   {h}
                 </th>
@@ -854,6 +862,10 @@ function Watchlist({ rows, read }: { rows: CandidateRow[]; read: string }) {
                   )}
                 </td>
                 <td className="px-2 py-1.5 text-right">{px(c.last)}</td>
+                {kyle ? (
+                  <KyleCells k={kyle} symbol={c.symbol} />
+                ) : (
+                  <>
                 <td className={`px-2 py-1.5 text-right ${sign(c.week)}`}>{spct(c.week)}</td>
                 <td className={`px-2 py-1.5 text-right ${sign(c.rs4)}`}>{spct(c.rs4)}</td>
                 <td className={`px-2 py-1.5 text-right ${sign(c.rs13)}`}>{spct(c.rs13)}</td>
@@ -865,6 +877,8 @@ function Watchlist({ rows, read }: { rows: CandidateRow[]; read: string }) {
                 <td className="px-2 py-1.5 text-right">{c.exp_move === null ? "—" : `±${px(c.exp_move)}`}</td>
                 <td className="px-2 py-1.5 text-right">{c.target_strike === null ? "—" : px(c.target_strike)}</td>
                 <td className={`px-2 py-1.5 text-right ${sign(c.to_target)}`}>{c.to_target === null ? "" : spct(c.to_target)}</td>
+                  </>
+                )}
               </tr>
             ))}
           </tbody>
