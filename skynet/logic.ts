@@ -289,7 +289,7 @@ export function hashRand(symbol: string, date: string) {
   return (Math.imul(h ^ (h >>> 15), 2246822519) >>> 0) / 2 ** 32;
 }
 
-export function prepFeatures(t: Tech, bars: Bar[], m: CandidateMeta, put: OptionQuote | null, rs4: number | null, rs13: number | null, from: string, symbol = ""): Record<string, number> {
+export function prepFeatures(t: Tech, bars: Bar[], m: CandidateMeta, put: OptionQuote | null, rs4: number | null, rs13: number | null, from: string, symbol = "", seed = ""): Record<string, number> {
   const c = bars.map((b) => b.close);
   const f: Record<string, number | null> = {
     ret6m: c.length > 126 ? c.at(-1)! / c[c.length - 127] - 1 : null,
@@ -315,7 +315,7 @@ export function prepFeatures(t: Tech, bars: Bar[], m: CandidateMeta, put: Option
     flow: m.flow ?? null,
     w1: m.w1 ?? null,
     w2: m.w2 ?? null,
-    rand: hashRand(symbol, from),
+    rand: hashRand(symbol, from + seed),
   };
   if (c.length > 61) {
     const lr = c.slice(-61).slice(1).map((x, i) => Math.log(x / c[c.length - 61 + i]));
@@ -530,7 +530,7 @@ export function buildCandidates(
     if (fundOut && call.pref <= 3) flags.push(`Fund is ${groupQ ?? "unranked"}: no new puts`);
 
     let eligible = call.pref <= 3 && bigEnough && !fundOut && !(qs.length && !chosen) && !(chosen && chosen.expiry !== expiry);
-    const feat = P ? prepFeatures(t, bars[symbol], m, chosen, rs4, rs13, inp.runDate, symbol) : null;
+    const feat = P ? prepFeatures(t, bars[symbol], m, chosen, rs4, rs13, inp.runDate, symbol, P.randSeed) : null;
     if (P && eligible) {
       if (P.turningUp === false && call.pref === 3) eligible = false;
       if (P.quadrants && !fund && !(groupQ && P.quadrants.includes(groupQ))) {

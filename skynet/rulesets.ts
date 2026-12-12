@@ -222,6 +222,8 @@ export interface PrepLevers {
   fundGate?: boolean;
   /** allow "Turning up" names (pref 3) into the eligible list; false removes them */
   turningUp?: boolean;
+  /** Another draw of the `rand` placebo feature (missing = the original draw), so a rule can be held against several */
+  randSeed?: string;
   /** Round 15: a stock is eligible only when its group's quadrant is one of these (no group = not eligible) */
   quadrants?: ("Leading" | "Improving" | "Weakening" | "Lagging")[];
   /** Adaptive report (Veigar): a second "alt" score, and a rule that picks or mixes the two rankings each Sunday. */

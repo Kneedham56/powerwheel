@@ -31,7 +31,7 @@ export interface StressRow {
 const DIR = "data/skynet/r15";
 let flowCache: { dates: string[]; w1: Record<string, (number | null)[]>; w2: Record<string, (number | null)[]> } | null = null;
 
-/** levers.whales (round 15 T3c): options flow per stock per Friday, built by data/skynet/r15/flow.mjs (local). */
+/** levers.whales (round 15 T3c): options flow per stock per Friday, built by skynet/options-flow.mjs (local). */
 export function loadFlow() {
   if (flowCache) return flowCache;
   const f = `${DIR}/flow.json`;

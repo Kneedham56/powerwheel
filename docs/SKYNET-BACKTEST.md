@@ -103,6 +103,11 @@ Skynet-only levers live under `levers` on the ruleset (`Levers` in `skynet/rules
 | `levers.dteStrike=weekly` | With `dte`: Azir's strike as is (one weekly expected move under). The default, `scaled`, goes `ai.strike.moves` moves for the option's own life (the weekly move × √((days + 1) ÷ 5)), about the weekly put's chance of assignment. `putStrike=delta` also works on Monday. |
 | `levers.dteClose=21` | With `dte`: on Wednesday, buy back any put with this many days or fewer left (one expiring that week is left to settle). |
 | `levers.fear={"min":0.25,"lock":{"symbol":"SMH","ma":50,"rank":0.25},"deltaCaps":[[0.5,0.25],[0,0.2]]}` | Kyle's entry filters (Kayle), on every put sale, Monday and Wednesday. `min`: only names whose IV rank (the report's, as of Friday) is at least this. `lock`: while the symbol closed above its `ma`-day average the day before, no names under `rank` (a name with no rank is skipped then too, unless rank ≤ 0). `deltaCaps`: \|delta\| at most the cap of the first band whose rank floor the name reaches; the strike is still Azir's. `placebo: 0.6` skips a name when a hash of the name and date is under 0.6 (with `placeboWhenLocked`, only on lock days). |
+| `levers.groups={}` | Every stock gets a group for the report's rotation score: the sector or industry fund its returns over SPY track most closely (126 days, rebuilt weekly from past bars by `node skynet/groups-map.mjs`). Without it only the ~89 names in `data/sectors.json` have a sector. `placebo: true` shuffles the labels across stocks each week. |
+| `levers.stress={"mode":"add"}` | Risk-off when 2 of 3 stress signs are on (HYG ÷ IEF under its 50-day; VIX over VIX3M; utilities, staples and health care ahead of SPY over 13 weeks). `replace` drops the SPY average gate; `shift: 52` reads the series 52 weeks late (a placebo). Needs `groups-map.mjs`. |
+| `levers.volSize=0.4` | Put size × min(1, 0.4 ÷ the name's 60-day volatility): smaller puts on wild names. |
+| `levers.sellAssigned={"rvAbove":0.6}` | Monday: shares assigned last Friday on a name with 60-day volatility over this are sold at once. |
+| `levers.whales=true` | Adds options-flow features to the report's filters and bonuses: `w1` (calls' share of delta-dollar volume, 5 days minus its 60-day average) and `w2` (1 when option volume is 2x normal and calls lead). Built by `node skynet/options-flow.mjs`. |
 | `levers.core=1` (+ `levers.coreSymbol=QQQ`) | Core holding: after Monday's puts, buy SPY (or QQQ) until total exposure is this multiple of the account; all of it is sold when risk-off. Puts come first: the core doesn't count toward their target, only toward the 2x margin cap. It's never covered or stopped. |
 
 ### Swing levers (`levers.swing`, skynet/swing.ts)
@@ -142,6 +147,7 @@ Beside the wheel, hold lots carry the theme `hold`: no covered calls, no floor s
 | `rank` | Best first, or `-x` for lowest first. A list averages the ranks. Features (on daily closes): `mom12` (t−252 → t−21, the classic momentum factor), `mom6`, `ret12`, `ret6`, `ret3`, `vs200`, `offHigh`, `rs13` (13 weeks vs SPY), `vol` (a year of daily returns, annualised), `sharpe12` (ret12 ÷ vol), `smooth` (share of up weeks in a year), `dd12` (the year's worst drawdown), `price`, `days`; placebos `rand` (new every week) and `fixed` (one per name, never changes). |
 | `keep`, `review` | Sell a holding once it ranks below `keep` (default 3 × maxNames; a huge number = never sell). Review `weekly`, `monthly` (default, the first week of each month), `quarterly` or `yearly`. |
 | `filters`, `universe` | Each feature within [min, max]. `all` (default), `stocks`, `funds`, or a fixed list (`["SPY"]` is SPY buy and hold, the benchmark). |
+| `maxPerGroup` | At most this many holdings from one group (the group map of `levers.groups`; names with no group aren't capped). Default: no cap. |
 | `noLeveraged`, `bigOnly` | Leave out leveraged and inverse ETFs (default yes); only names passing the report's size test, 20-day dollar volume of $100M+ (default yes; funds always pass). |
 | `weekliesNow`, `topVolume` | Point-in-time universe checks (default off). `weekliesNow`: only names with weekly options that week. The stock list is every name that ever had weeklies, so without it the book can buy a future winner before it got them. `topVolume: N`: only the N names with the most 20-day dollar volume that week. Like `bigOnly`, a holding that stops qualifying can be sold on a review week. |
 | `regime` | Sell the book on a Monday when the ruleset's market gate (`spyMaDays`, `vixMax`) is off, and buy back once it's on. Off by default (Buffett doesn't time). |
@@ -205,6 +211,8 @@ A one-account overlay (`levers.hold` + `levers.longs` in `add` mode, like Varus)
 | `levers.prep.maxScore=200` | The score cap (default 100). Raise it with bonuses so the top names don't tie at 100. |
 | `levers.prep.fundGate=false` | Let funds outside Leading/Improving groups in on their own trend. |
 | `levers.prep.turningUp=false` | Drop "Turning up" names from the eligible list. |
+| `levers.prep.quadrants=["Leading","Improving"]` | A stock is eligible only when its group fund is in one of these rotation quadrants (use with `levers.groups`). Funds always pass. |
+| `levers.prep.randSeed="p1"` | Another draw of the `rand` placebo feature, so a filter can be compared with several random ones. |
 | `levers.prep.adapt={...}` | The adaptive report (below): a second score and a rule that picks or mixes the two rankings each Sunday. |
 
 #### The adaptive report (`levers.prep.adapt`)
@@ -293,6 +301,7 @@ It works the same way the race does (`src/lib/race.ts`, [RACE.md](RACE.md)), fro
 - `skynet/rulesets.ts`: the rulesets.
 - `skynet/logic.ts`: the functions from `rules.ts` and `prep.ts` that read the global `RULES`, rewritten to take the ruleset as an argument. Functions that don't read it are imported as they are.
 - `skynet/engine.ts`: the race's Monday, Wednesday and Friday with the ruleset passed in. Shapes, account value, exposure and grading are imported from `race.ts`.
+- `skynet/groups.ts`: the lookups for the group map, stress series and options flow. Their builders are `skynet/groups-map.mjs` and `skynet/options-flow.mjs` (output in `data/skynet/r15/`, local).
 - `skynet/feed.ts`: the Parquet reader (bars, chains, open interest, IV, VIX, T-bill).
 - `skynet/backtest.ts`: the weekly loop, the summary and the files, plus the parity check.
 - **Parity:** `npm run skynet -- parity` runs the same weeks through Skynet's code (live ruleset, no fees, no interest) and through `src/lib`'s prep and race. Every Sunday's candidates and every trade must match.
