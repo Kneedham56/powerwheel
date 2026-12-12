@@ -682,6 +682,7 @@ async function main() {
   if (cmd === "regime") return (await import("./picks")).regimeCmd();
   if (cmd === "longs-study") return (await import("./longs-study")).longsStudyCmd();
   if (cmd === "cc-study") return (await import("./cc-study")).ccStudyCmd();
+  if (cmd === "levels-study") return (await import("./levels-study")).levelsStudyCmd();
   if (cmd === "sectors") return (await import("./sectors")).sectorsCmd();
   if (cmd === "priority") return priority();
   if (cmd === "bars") return bars();
