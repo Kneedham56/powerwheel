@@ -50,6 +50,7 @@ import { leapsHeld, leapsWanted, leapWindow, type LeapState, type LeapsFridayInp
 import { combinePortfolio } from "./portfolio";
 import { summarize, type Holding, type RunFile, type RunWeek, type RunOptions, type Totals, type YearRow } from "./results";
 import { loadSectors } from "./sectors";
+import { groupAt, loadFlow, loadGroupMap, loadStress, stressAt, whaleAt } from "./groups";
 
 /**
  * The account every run trades, fixed so runs compare: $100k, and margin up to 2x the account value in exposure
@@ -148,6 +149,15 @@ async function simulate(feed: Feed, impl: Impl, rs: Ruleset, o: SimOptions, keep
  * report is built once per distinct `rules` (most variants only change `ai` or `levers`). Every run keeps its own
  * state, so the results are the same as running each one alone.
  */
+/** 60-day realized vol (annualized) from the last 61 closes, as logic.ts prepFeatures' rv60; null when short. */
+function rv60Of(b: Bar[] | null | undefined): number | null {
+  if (!b || b.length < 61) return null;
+  const c = b.slice(-61).map((x) => x.close);
+  const lr = c.slice(1).map((x, i) => Math.log(x / c[i]));
+  const mu = lr.reduce((a, x) => a + x, 0) / lr.length;
+  return Math.sqrt(lr.reduce((a, x) => a + (x - mu) ** 2, 0) / lr.length) * Math.sqrt(252);
+}
+
 async function simulateMany(feed: Feed, runs: { impl: Impl; rs: Ruleset }[], o: SimOptions, keepCandidates = false): Promise<RunOutput[]> {
   const tradable = o.symbols;
   const funds = Object.keys(FUNDS);
@@ -174,7 +184,7 @@ async function simulateMany(feed: Feed, runs: { impl: Impl; rs: Ruleset }[], o: 
     impl,
     rs,
     // the Sunday report is shared by runs with the same rules and report levers (levers.kyle swaps the list)
-    key: `${impl.label === "src/lib" ? "live" : "skynet"}:${JSON.stringify(rs.rules)}:${JSON.stringify(rs.levers?.prep ?? null)}:${JSON.stringify(rs.levers?.kyle ?? null)}`,
+    key: `${impl.label === "src/lib" ? "live" : "skynet"}:${JSON.stringify(rs.rules)}:${JSON.stringify(rs.levers?.prep ?? null)}:${JSON.stringify(rs.levers?.kyle ?? null)}:${JSON.stringify(rs.levers?.groups ?? null)}:${rs.levers?.whales ? 1 : 0}`,
     state: newState(o.capital, weeks[first].entry, o.capital),
     trades: [],
     rows: [],
@@ -185,6 +195,12 @@ async function simulateMany(feed: Feed, runs: { impl: Impl; rs: Ruleset }[], o: 
   }));
   const rules = [...new Map(rr.map((r) => [r.key, r.rs.rules])).values()];
   const lockSyms = [...new Set(rr.flatMap((r) => (r.rs.levers?.fear?.lock ? [r.rs.levers.fear.lock.symbol] : [])))];
+  // round 15 (skynet/groups.ts): the group map and the stress series, loaded only when a run uses them
+  const groupMap = rr.some((r) => r.rs.levers?.groups) ? loadGroupMap() : null;
+  const flowMap = rr.some((r) => r.rs.levers?.whales) ? loadFlow() : null;
+  const stressShifts = [...new Set(rr.flatMap((r) => (r.rs.levers?.stress ? [r.rs.levers.stress.shift ?? 0] : [])))];
+  const stressRows = stressShifts.length ? loadStress() : null;
+  const wantVol = rr.some((r) => r.rs.levers?.volSize !== undefined || r.rs.levers?.sellAssigned);
   await feed.loadBars(lockSyms);
   let lastFriday = weeks[first - 1].last;
 
@@ -270,7 +286,11 @@ async function simulateMany(feed: Feed, runs: { impl: Impl; rs: Ruleset }[], o: 
       const expiry = targetExpiry(r.rs.rules, runDate);
       const quotes: Record<string, OptionQuote[]> = {};
       for (const s of tradable) if (feed.chain(s, prev.last).length) quotes[s] = feed.book(s, prev.last, "put", expiry);
-      reports.set(r.key, r.impl.candidates({ runDate, bars: sundayBars, meta, stocks, quotes, vix: feed.vixUpTo(prev.last) }).candidates.filter((c) => tradable.includes(c.symbol)));
+      // levers.groups: every stock's rotation group (and its fund's flow) from the map, as of Friday
+      const G = r.rs.levers?.groups;
+      const m1 = G && groupMap ? Object.fromEntries(Object.entries(meta).map(([k, v]) => [k, FUNDS[k] ? v : { ...v, ...groupAt(groupMap, k, runDate, !!G.placebo) }])) : meta;
+      const m2 = r.rs.levers?.whales && flowMap ? Object.fromEntries(Object.entries(m1).map(([k, v]) => [k, FUNDS[k] ? v : { ...v, ...whaleAt(flowMap, k, runDate) }])) : m1;
+      reports.set(r.key, r.impl.candidates({ runDate, bars: sundayBars, meta: m2, stocks, quotes, vix: feed.vixUpTo(prev.last) }).candidates.filter((c) => tradable.includes(c.symbol)));
     }
 
     const putBooks = new Map<string, QuoteBook>();
@@ -310,6 +330,8 @@ async function simulateMany(feed: Feed, runs: { impl: Impl; rs: Ruleset }[], o: 
       px: Object.fromEntries(["SPY", "QQQ"].map((x) => [x, feed.close(x, date)]).filter(([, c]) => c !== undefined)),
       // levers.fear.lock: the lock symbols' closes through the day before
       locks: Object.fromEntries(lockSyms.map((x) => [x, (feed.barsAsOf(x, date, { strict: true, n: 250 }) ?? []).map((b) => b.close)])),
+      stress: stressRows ? Object.fromEntries(stressShifts.map((k) => [String(k), stressAt(stressRows, date, k)])) : undefined,
+      vol: wantVol ? (sym: string) => rv60Of(feed.barsAsOf(sym, date, { strict: true, n: 61 })) : undefined,
     });
     // the Friday decide rule's inputs: bars, today's and next week's quotes for the options in the money at the close
     const fridayInputs = (rs: Ruleset, st: RaceState, date: string, closes: Record<string, number>): FridayDecideInput => {
@@ -367,6 +389,10 @@ async function simulateMany(feed: Feed, runs: { impl: Impl; rs: Ruleset }[], o: 
         riskOn: regimeScale(run.rs, gMon) >= 1,
         first: i === first,
         reviews: { weekly: true, monthly, quarterly: monthly && m % 3 === 1, yearly: monthly && m === 1 },
+        groups:
+          run.rs.levers.hold.maxPerGroup !== undefined && groupMap
+            ? Object.fromEntries(tradable.map((x) => [x, FUNDS[x] ? x : groupAt(groupMap, x, w.entry, !!run.rs.levers?.groups?.placebo).group]))
+            : undefined,
       };
     };
 

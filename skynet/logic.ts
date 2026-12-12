@@ -255,6 +255,13 @@ export interface CandidateMeta {
   termRatio?: number | null;
   /** Skynet only: 20-day average dollar volume (levers.kyle's market-cap stand-in) */
   dollarVolume?: number | null;
+  /** Skynet only (levers.groups): the fund this stock moves with, overriding `sector`'s fund (null = no group) */
+  group?: string | null;
+  /** Skynet only (levers.groups): that fund's money flow (skynet/groups.ts) */
+  flow?: number | null;
+  /** Skynet only (levers.whales): options flow, skynet/groups.ts whaleAt */
+  w1?: number | null;
+  w2?: number | null;
 }
 
 export interface CandidateInputs {
@@ -282,7 +289,7 @@ export function hashRand(symbol: string, date: string) {
   return (Math.imul(h ^ (h >>> 15), 2246822519) >>> 0) / 2 ** 32;
 }
 
-export function prepFeatures(t: Tech, bars: Bar[], m: CandidateMeta, put: OptionQuote | null, rs4: number | null, rs13: number | null, from: string, symbol = ""): Record<string, number> {
+export function prepFeatures(t: Tech, bars: Bar[], m: CandidateMeta, put: OptionQuote | null, rs4: number | null, rs13: number | null, from: string, symbol = "", seed = ""): Record<string, number> {
   const c = bars.map((b) => b.close);
   const f: Record<string, number | null> = {
     ret6m: c.length > 126 ? c.at(-1)! / c[c.length - 127] - 1 : null,
@@ -305,7 +312,10 @@ export function prepFeatures(t: Tech, bars: Bar[], m: CandidateMeta, put: Option
     otm: put ? 1 - put.strike / t.last : null,
     price: t.last,
     term: m.termRatio ?? null,
-    rand: hashRand(symbol, from),
+    flow: m.flow ?? null,
+    w1: m.w1 ?? null,
+    w2: m.w2 ?? null,
+    rand: hashRand(symbol, from + seed),
   };
   if (c.length > 61) {
     const lr = c.slice(-61).slice(1).map((x, i) => Math.log(x / c[c.length - 61 + i]));
@@ -502,7 +512,7 @@ export function buildCandidates(
     const e = m.earnings && m.earnings.date >= inp.runDate ? m.earnings : null;
     const weeklies = m.weeklies ?? !!fund;
     const call = putCall(R, { stage: st, tech: t, weeklies, earnings: e, expiry });
-    const group = fund ? symbol : m.sector ? (SECTOR_FUND[m.sector] ?? null) : null;
+    const group = fund ? symbol : m.group !== undefined ? m.group : m.sector ? (SECTOR_FUND[m.sector] ?? null) : null;
     const groupQ = group ? (quad.get(group) ?? null) : null;
     const theme = fund ? fund.theme : (m.sector ?? "Other");
     const bigEnough = !!fund || (m.bigEnough ?? (m.marketCap ?? 0) >= R.pick.minMarketCap);
@@ -520,9 +530,13 @@ export function buildCandidates(
     if (fundOut && call.pref <= 3) flags.push(`Fund is ${groupQ ?? "unranked"}: no new puts`);
 
     let eligible = call.pref <= 3 && bigEnough && !fundOut && !(qs.length && !chosen) && !(chosen && chosen.expiry !== expiry);
-    const feat = P ? prepFeatures(t, bars[symbol], m, chosen, rs4, rs13, inp.runDate, symbol) : null;
+    const feat = P ? prepFeatures(t, bars[symbol], m, chosen, rs4, rs13, inp.runDate, symbol, P.randSeed) : null;
     if (P && eligible) {
       if (P.turningUp === false && call.pref === 3) eligible = false;
+      if (P.quadrants && !fund && !(groupQ && P.quadrants.includes(groupQ))) {
+        eligible = false;
+        flags.push(`Prep: group ${group ?? "none"} is ${groupQ ?? "unranked"}`);
+      }
       for (const [k, [lo, hi]] of Object.entries(P.filters ?? {})) {
         const v = feat![k];
         if (v === undefined || (lo !== null && v < lo) || (hi !== null && v > hi)) {

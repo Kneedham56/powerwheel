@@ -57,6 +57,8 @@ export interface HoldLevers {
   regime?: boolean;
   /** cost of each share fill, as a share of the price (default 0.0005) */
   slip?: number;
+  /** Round 15: at most this many held names in one group fund (levers.groups' map; needs HoldInput.groups) */
+  maxPerGroup?: number;
   /** "equal" (default): each new name gets an equal share. "rank": the best-ranked get more (weights N, N−1, …, 1) */
   weight?: "equal" | "rank";
   /** spare money under this share of the account isn't put to work (default 0.02) */
@@ -85,6 +87,8 @@ export interface HoldInput {
   first: boolean;
   /** is this a review week for `review` */
   reviews: { weekly: boolean; monthly: boolean; quarterly: boolean; yearly: boolean };
+  /** levers.hold.maxPerGroup: each name's group fund this week (skynet/groups.ts; missing or null = no group) */
+  groups?: Record<string, string | null>;
 }
 
 export interface HoldLedger {
@@ -238,7 +242,22 @@ export function holdStep(rs: Ruleset, maxLeverage: number, s: RaceState, L: Hold
 
   // sell what has fallen out of the top `keep`, but only if a better name is waiting to take the money
   const heldSyms = new Set(lots().map((l) => l.symbol));
-  const waiting = ranking.filter((x) => !heldSyms.has(x)).slice(0, H.maxNames);
+  // levers.hold.maxPerGroup: skip names whose group already has its share of the book
+  const capped = (names: string[], have: string[], k: number) => {
+    if (H.maxPerGroup === undefined || !inp.groups) return names.slice(0, k);
+    const n = new Map<string, number>();
+    for (const x of have) { const g = inp.groups[x]; if (g) n.set(g, (n.get(g) ?? 0) + 1); }
+    const out: string[] = [];
+    for (const x of names) {
+      if (out.length >= k) break;
+      const g = inp.groups[x];
+      if (g && (n.get(g) ?? 0) >= H.maxPerGroup) continue;
+      if (g) n.set(g, (n.get(g) ?? 0) + 1);
+      out.push(x);
+    }
+    return out;
+  };
+  const waiting = capped(ranking.filter((x) => !heldSyms.has(x)), [...heldSyms], H.maxNames);
   const out = lots()
     .filter((l) => (pos.get(l.symbol) ?? Infinity) >= keep)
     .sort((a, b) => (pos.get(b.symbol) ?? Infinity) - (pos.get(a.symbol) ?? Infinity))
@@ -255,7 +274,7 @@ export function holdStep(rs: Ruleset, maxLeverage: number, s: RaceState, L: Hold
   let budget = Math.min(H.exposure * v - bookNow, maxLeverage * v - exposure(s, sp));
   if (budget < (H.minTrade ?? 0.02) * v) return;
   const held = new Set(lots().map((l) => l.symbol));
-  const buys = ranking.filter((x) => !held.has(x)).slice(0, Math.max(0, H.maxNames - held.size));
+  const buys = capped(ranking.filter((x) => !held.has(x)), [...held], Math.max(0, H.maxNames - held.size));
   if (!buys.length) {
     // no empty slot: spare money (interest, the wheel's premium) goes to the holdings still in the top maxNames
     const top = lots().filter((l) => (pos.get(l.symbol) ?? Infinity) < H.maxNames);
