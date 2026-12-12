@@ -64,6 +64,10 @@ export interface Regime {
   px: Record<string, number>;
   /** levers.fear.lock: the lock symbol's closes (SMH), oldest first, through the last close before the run */
   locks?: Record<string, number[]>;
+  /** levers.stress: the stress flag as of the Friday before, keyed by the lever's `shift` ("0" = the real series) */
+  stress?: Record<string, number | null>;
+  /** levers.volSize / sellAssigned: a name's 60-day realized vol on bars through the last close before the run */
+  vol?: (symbol: string) => number | null;
 }
 
 /** levers.fear.lock: is the hot-tape lock on (the symbol's last close above its N-day average)? */
@@ -101,7 +105,9 @@ export const noOptions = (rs: Ruleset) => swingOf(rs)?.mode === "only" || holdOf
 export function riskOff(rs: Ruleset, g?: Regime): boolean {
   const lv = rs.levers;
   if (!lv || !g) return false;
-  if (lv.spyMaDays && g.spy.length >= lv.spyMaDays) {
+  // levers.stress: on top of the SPY line ("add") or instead of it ("replace")
+  if (lv.stress && g.stress?.[String(lv.stress.shift ?? 0)] === 1) return true;
+  if (lv.spyMaDays && g.spy.length >= lv.spyMaDays && lv.stress?.mode !== "replace") {
     const ma = g.spy.slice(-lv.spyMaDays).reduce((a, b) => a + b, 0) / lv.spyMaDays;
     if (g.spy.at(-1)! < ma * (1 - (lv.spyMaBand ?? 0))) return true;
   }
@@ -315,7 +321,14 @@ function sellPuts(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, cands:
     const all = exposure(s, spots);
     const core = s.lots.filter(isBook).reduce((x, l) => x + l.shares * (spots[l.symbol] ?? l.mark), 0);
     const totalRoom = Math.min(Math.min(exposureTarget, A.exposure.ceiling) * v - (all - core), o.maxLeverage * v - all);
-    let n = Math.floor(Math.min(tickerRoom, themeRoom, totalRoom) / per + 1e-9);
+    // levers.volSize: smaller puts on wild names (the room they leave goes to the next names)
+    const rv = rs.levers?.volSize !== undefined ? (g?.vol?.(c.symbol) ?? null) : null;
+    const volScale = rv !== null && rv > 0 ? Math.min(1, rs.levers!.volSize! / rv) : 1;
+    let n = Math.floor((Math.min(tickerRoom, themeRoom, totalRoom) * volScale) / per + 1e-9);
+    if (n < 1 && volScale < 1) {
+      L.add("Skipped", { ...base, strike: k, note: `${tag}: one contract is over its vol-scaled room (60-day vol ${pct(rv!, 0)})` });
+      continue;
+    }
     if (n < 1 && nameExposure(s, c.symbol, spots) === 0 && per <= A.oneContract * v && per <= themeRoom && per <= totalRoom) n = 1;
     if (n < 1) {
       const why = totalRoom < per ? `the ${exposureTarget.toFixed(1)}x exposure target is reached` : themeRoom < per ? `${c.theme} is at ${pct(A.perTheme, 0)} of the account` : `one contract (${usd(per)}) is over ${pct(A.oneContract, 0)} of the account`;
@@ -461,6 +474,16 @@ export function monday(rs: Ruleset, o: EngineOptions, s0: RaceState, inp: Monday
     l.downtrendWeeks = c?.stage === "Downtrend" ? (l.downtrendWeeks ?? 0) + 1 : 0;
     if (l.downtrendWeeks >= 2 && !rs.levers?.holdUntilGreen) sellLot(rs, o, s, L, l, l.mark, "Downtrend two Sundays in a row", inp.quotes.calls);
   }
+
+  // levers.sellAssigned: shares assigned in the last week on a wild name go at Monday's price
+  const sa = rs.levers?.sellAssigned;
+  const weekAgo = new Date(Date.parse(`${inp.date}T12:00:00Z`) - 7 * 864e5).toISOString().slice(0, 10);
+  if (sa)
+    for (const l of [...s.lots]) {
+      if (isBook(l) || isSwingLot(l) || l.opened < weekAgo) continue;
+      const rv = g?.vol?.(l.symbol) ?? null;
+      if (rv !== null && rv > sa.rvAbove) sellLot(rs, o, s, L, l, l.mark, `Assigned on a wild name (60-day vol ${pct(rv, 0)}): sold at once`, inp.quotes.calls);
+    }
 
   const exit = rs.levers?.riskOffExit;
   if (exit && regimeScale(rs, g) < 1)

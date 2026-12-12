@@ -98,6 +98,24 @@ export interface Levers {
   vixMax?: number;
   /** Risk-off multiplies the day's exposure target by this (default 0: no new puts). */
   riskOffScale?: number;
+  /**
+   * Round 15 stress gate (skynet/groups.ts): risk-off while 2 of credit (HYG ÷ IEF under its 50-day), curve (VIX over
+   * VIX3M) and defensive (XLU/XLP/XLV ahead of SPY over 13 weeks) say stress, as of Friday. "add": on top of the SPY
+   * line; "replace": instead of it. `shift` reads the series that many weeks earlier (the placebo).
+   */
+  stress?: { mode: "add" | "replace"; shift?: number };
+  /**
+   * Round 15 group map (skynet/groups.ts): every stock gets the fund it moves with as its rotation group (the live
+   * report knows a sector for only ~90 names). `placebo`: the same labels shuffled across stocks each week.
+   * Funds' own quadrants don't change. The report's `flow` feature is the group fund's money flow.
+   */
+  groups?: { placebo?: boolean };
+  /** Round 15 T3c: the report's `w1` (bullish options-flow surprise) and `w2` (whale week: option volume 2x, calls lead) features. */
+  whales?: boolean;
+  /** Round 15: each put's size × min(1, this ÷ the name's 60-day realized vol): smaller puts on wild names. */
+  volSize?: number;
+  /** Round 15: Monday, sell shares assigned in the last week whose 60-day realized vol is over `rvAbove`. */
+  sellAssigned?: { rvAbove: number };
   /** Monday when risk-off: sell every share lot ("all") or only the ones under cost ("losers"). */
   riskOffExit?: "all" | "losers";
   /** Core holding: after Monday's puts, buy the core symbol up to this total exposure (1 = 1x the account); sold when risk-off. */
@@ -204,6 +222,8 @@ export interface PrepLevers {
   fundGate?: boolean;
   /** allow "Turning up" names (pref 3) into the eligible list; false removes them */
   turningUp?: boolean;
+  /** Round 15: a stock is eligible only when its group's quadrant is one of these (no group = not eligible) */
+  quadrants?: ("Leading" | "Improving" | "Weakening" | "Lagging")[];
   /** Adaptive report (Veigar): a second "alt" score, and a rule that picks or mixes the two rankings each Sunday. */
   adapt?: AdaptLevers;
 }
