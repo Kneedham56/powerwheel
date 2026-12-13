@@ -39,6 +39,7 @@ import {
 } from "./rules";
 import { factSheet, levelsToQuote, type FactCheck, type FactSheet } from "./prep-check";
 import { buildKyle, kyleWednesday, mergeQuotes, type KyleMidweek, type KyleReport, type KyleTier } from "./kyle-picks";
+import { rocText, weekCall, weekCallCheck, type WeekCall, type WeekCallCheck } from "./week-call";
 
 // ---------------------------------------------------------------------------
 // fixed parts of the report
@@ -132,6 +133,22 @@ export interface SundayNarrative {
     danger?: string[]; // 3 or 4 watch-level labels, the lines that would change the plan
     new?: string; // one sentence: the one thing that's new this week
   };
+  /**
+   * A second opinion (added 2026-12-13): an outside analyst's latest video, read and condensed, shown beside the
+   * report's own read. Their numbers are theirs (dark pools, credit default swaps, options walls), so the fact-check
+   * doesn't hold them to the bars.
+   */
+  outside?: OutsideRead;
+}
+
+export interface OutsideRead {
+  source: string; // "FX Evolution"
+  title: string;
+  url: string;
+  date: string; // published, YYYY-MM-DD
+  reads: string[]; // 3 to 6 short lines: what they see, in plain words
+  agrees: string; // one or two sentences: where it matches this report's data
+  differs: string; // one or two sentences: where it doesn't, or what only they can see
 }
 
 export interface CalendarItem {
@@ -333,6 +350,8 @@ export interface SundayReport {
   fact_check?: FactCheck; // set by scripts/prep.ts when the report is saved
   // added 2026-12-11: Kyle's picks, a second list beside `picks` (src/lib/kyle-picks.ts); never read by the race or the bots
   kyle?: KyleReport;
+  // added 2026-12-13: the week's call, how hard to push Kyle's pay targets (src/lib/week-call.ts)
+  week_call?: WeekCall;
 }
 
 export interface WednesdayReport {
@@ -351,6 +370,7 @@ export interface WednesdayReport {
   movers: { symbol: string; since_sunday: number }[];
   calendar: CalendarItem[];
   kyle_picks?: KyleMidweek[]; // added 2026-12-11: Sunday's Kyle list, checked against Tuesday's close
+  week_call_check?: WeekCallCheck; // added 2026-12-13: Sunday's call redone on Tuesday's close
 }
 
 // ---------------------------------------------------------------------------
@@ -678,6 +698,8 @@ export function buildSunday(inp: SundayInputs): SundayReport {
   const tech_bottom = techBottom(bars, rotation);
   const facts = factSheet(bars, inp.vix, [...new Set(watch_levels.map((l) => l.symbol))]);
 
+  const call = weekCall(bars, inp.vix);
+
   // Kyle's picks: built last, from copies of the inputs, after the live picks are final
   const kyle = inp.kyleQuotes
     ? buildKyle({
@@ -714,6 +736,7 @@ export function buildSunday(inp: SundayInputs): SundayReport {
     facts,
     brief: buildBrief({ narrative: inp.narrative, rotation, picks, candidates, tech_bottom, watch_levels, calendar, expiry, kyle }),
     ...(kyle ? { kyle } : {}),
+    ...(call ? { week_call: call } : {}),
   };
 }
 
@@ -796,6 +819,8 @@ export function sundayContext(r: SundayReport) {
   return {
     as_of: r.as_of,
     expiry: r.expiry,
+    // the week's call is computed, not written: the story explains it, never argues with it
+    week_call: r.week_call ? { call: r.week_call.label, target: `${rocText(r.week_call.roc)} a week`, why: r.week_call.why, change: r.week_call.change } : null,
     indices: r.indices.map((i) => ({ ...i, week: pctStr(i.week), month: pctStr(i.month), vs50: pctStr(i.vs50), vs200: pctStr(i.vs200) })),
     gauges_latest: r.gauges.map((g) => ({ id: g.id, series: g.series, latest: g.latest, week_ago: g.history.length > 5 ? g.history[g.history.length - 6].v : null })),
     rotation: { Leading: byQuad("Leading"), Improving: byQuad("Improving"), Weakening: byQuad("Weakening"), Lagging: byQuad("Lagging") },
@@ -826,6 +851,7 @@ export interface WednesdayInputs {
   sunday: SundayReport;
   bars: Record<string, Bar[]>;
   narrative: WednesdayNarrative;
+  vix?: Bar[]; // for the week's call (optional: without it the call reads the VIX as missing)
 }
 
 /** Symbols the Wednesday check needs fresh bars for. */
@@ -833,6 +859,7 @@ export function wednesdaySymbols(sunday: SundayReport) {
   return [
     ...new Set([
       ...INDICES.map((i) => i.symbol),
+      "HYG", // the week's call
       ...Object.keys(FUNDS),
       ...sunday.watch_levels.map((l) => l.symbol),
       ...sunday.picks.map((p) => p.symbol),
@@ -899,6 +926,12 @@ export function buildWednesday(inp: WednesdayInputs): WednesdayReport {
     .filter((c) => c.date >= inp.runDate)
     .sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1));
 
+  // the week's call on Tuesday's close; without fresh VIX bars, Sunday's VIX stands in
+  const lastSpy = bars.SPY[bars.SPY.length - 1];
+  const sv = sunday.week_call?.inputs.vix;
+  const vixNow = inp.vix?.length ? inp.vix : sv != null ? [{ ...lastSpy, open: sv, high: sv, low: sv, close: sv }] : null;
+  const check = weekCallCheck(sunday.week_call, weekCall(bars, vixNow));
+
   return {
     kind: "wednesday",
     week_of: sunday.week_of,
@@ -915,6 +948,7 @@ export function buildWednesday(inp: WednesdayInputs): WednesdayReport {
     movers,
     calendar,
     ...(sunday.kyle ? { kyle_picks: kyleWednesday(sunday.kyle, bars) } : {}),
+    ...(check ? { week_call_check: check } : {}),
   };
 }
 
@@ -928,6 +962,7 @@ export function wednesdayContext(r: WednesdayReport) {
     movers: r.movers.map((m) => `${m.symbol} ${pctStr(m.since_sunday)}`),
     tech_bottom: r.tech_bottom.map((c) => `${c.pass ? "✓" : "✗"} ${c.label}`),
     calendar_left: r.calendar.map((c) => `${dayLabel(c.date)} ${c.time} ${c.title}`),
+    ...(r.week_call_check ? { week_call: `${r.week_call_check.verdict}: ${r.week_call_check.say}` } : {}),
     ...(r.kyle_picks ? { kyle_picks: r.kyle_picks.map((p) => `${p.symbol} ${p.strike}p: last ${p.last?.toFixed(2) ?? "—"}, ${p.status}`) } : {}),
   };
 }
