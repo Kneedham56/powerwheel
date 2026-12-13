@@ -38,10 +38,12 @@ import {
   type WeekRow,
 } from "../src/lib/race";
 import { AI, FUNDS, midOf, RULES, RULES_VERSION, type Bar, type OptionQuote } from "../src/lib/rules";
-import { friday, LEVERAGED, monday, ranked, regimeScale, wednesday, type EngineOptions, type FridayDecideInput, type Regime } from "./engine";
+import { friday, LEVERAGED, monday, ranked, regimeScale, teemoDay, wednesday, type EngineOptions, type FridayDecideInput, type Regime } from "./engine";
 import { addDays, DATA_DIR, Feed } from "./feed";
-import { buildCandidates, targetExpiry, type CandidateMeta } from "./logic";
+import { buildCandidates, hashRand, targetExpiry, type CandidateMeta } from "./logic";
 import { kyleCandidates } from "./kyle";
+import { callFrom, teemoCandidates } from "./teemo";
+import type { WeekCallLevel } from "../src/lib/week-call";
 import { getRuleset, liveRuleset, withOverrides, type Ruleset } from "./rulesets";
 import { holdFeatures, isHoldLot, type HoldFeatures, type HoldInput } from "./hold";
 import type { SwingInput, SwingState } from "./swing";
@@ -83,7 +85,7 @@ interface Impl {
   label: string;
   candidates(inp: SundayIn): { expiry: string; candidates: CandidateRow[] };
   monday(s: RaceState, inp: MondayInput & { swing?: SwingInput; hold?: HoldInput; longs?: LongMondayInput; leaps?: Omit<LeapsMondayInput, "baseValue"> }, g?: Regime): RunResult;
-  wednesday(s: RaceState, inp: WednesdayInput & { swing?: SwingInput; longs?: LongMidInput }, g?: Regime): RunResult;
+  wednesday(s: RaceState, inp: WednesdayInput & { swing?: SwingInput; longs?: LongMidInput; spy?: Bar[] }, g?: Regime): RunResult;
   friday(s: RaceState, inp: FridayInput & { decide?: FridayDecideInput; swing?: SwingInput; marks?: Record<string, number>; leaps?: LeapsFridayInput }): RunResult;
 }
 
@@ -93,6 +95,8 @@ function skynetImpl(rs: Ruleset, eo: EngineOptions): Impl {
     candidates: (inp) => {
       const r = buildCandidates(rs.rules, { runDate: inp.runDate, bars: inp.bars, meta: inp.meta, watchlist: [], scanSymbols: inp.stocks, quotes: inp.quotes, vix: inp.vix }, rs.levers?.prep);
       // levers.kyle: Kyle's list (names and strikes) instead of the report's ranking
+      // levers.teemo: the same list without the never-sell zone, with quality and setup on each row
+      if (rs.levers?.kyle && rs.levers.teemo) return { expiry: r.expiry, candidates: teemoCandidates(rs, { ...inp, expiry: r.expiry }, r.candidates) };
       return rs.levers?.kyle ? { expiry: r.expiry, candidates: kyleCandidates(rs, { ...inp, expiry: r.expiry }, r.candidates) } : r;
     },
     monday: (s, inp, g) => monday(rs, eo, s, inp, g),
@@ -184,7 +188,7 @@ async function simulateMany(feed: Feed, runs: { impl: Impl; rs: Ruleset }[], o: 
     impl,
     rs,
     // the Sunday report is shared by runs with the same rules and report levers (levers.kyle swaps the list)
-    key: `${impl.label === "src/lib" ? "live" : "skynet"}:${JSON.stringify(rs.rules)}:${JSON.stringify(rs.levers?.prep ?? null)}:${JSON.stringify(rs.levers?.kyle ?? null)}:${JSON.stringify(rs.levers?.groups ?? null)}:${rs.levers?.whales ? 1 : 0}`,
+    key: `${impl.label === "src/lib" ? "live" : "skynet"}:${JSON.stringify(rs.rules)}:${JSON.stringify(rs.levers?.prep ?? null)}:${JSON.stringify(rs.levers?.kyle ?? null)}:${JSON.stringify(rs.levers?.groups ?? null)}:${rs.levers?.whales ? 1 : 0}:${rs.levers?.teemo ? "teemo" : ""}`,
     state: newState(o.capital, weeks[first].entry, o.capital),
     trades: [],
     rows: [],
@@ -203,6 +207,24 @@ async function simulateMany(feed: Feed, runs: { impl: Impl; rs: Ruleset }[], o: 
   const wantVol = rr.some((r) => r.rs.levers?.volSize !== undefined || r.rs.levers?.sellAssigned);
   await feed.loadBars(lockSyms);
   let lastFriday = weeks[first - 1].last;
+
+  // levers.teemo: the week's call before each Monday and Wednesday run (SPY, HYG, VIX through the close before), and the
+  // placebo: each week trades another week's pair of calls, the weeks shuffled by a hash of the date
+  const teemoRuns = rr.some((r) => r.rs.levers?.teemo);
+  const dailyRuns = rr.some((r) => r.rs.levers?.teemo?.daily);
+  const calls = new Map<number, { mon: WeekCallLevel | null; wed: WeekCallLevel | null }>();
+  const shuffled = new Map<number, number>();
+  if (teemoRuns) {
+    await feed.loadBars(["HYG"]);
+    const callAt = (date: string) => callFrom(feed.barsAsOf("SPY", date, { strict: true, n: 260 }), feed.barsAsOf("HYG", date, { strict: true, n: 260 }), feed.asOf(feed.vix, addDays(date, -1)) ?? null);
+    const idx: number[] = [];
+    for (let i = first; i < weeks.length; i++) {
+      calls.set(i, { mon: callAt(weeks[i].entry), wed: callAt(weeks[i].mid) });
+      idx.push(i);
+    }
+    const perm = [...idx].sort((a, b) => hashRand(weeks[a].monday, "teemo|call") - hashRand(weeks[b].monday, "teemo|call"));
+    idx.forEach((wk, k) => shuffled.set(wk, perm[k]));
+  }
 
   // IV history for every week's last day (the Sunday report reads Friday's), from a year before the start
   const lastDays = feed.weeks(addDays(o.from, -380), o.to).map((w) => w.last);
@@ -227,6 +249,7 @@ async function simulateMany(feed: Feed, runs: { impl: Impl; rs: Ruleset }[], o: 
         days.add(x.entry);
         days.add(x.mid);
         days.add(x.last); // the Friday decide rule reads Friday's chain (usually next week's "Friday before" anyway)
+        if (dailyRuns) for (const d of x.days) days.add(d); // levers.teemo.daily: every trading day
       }
       feed.dropChainsBefore(prev.last);
       if (!o.quiet) process.stdout.write(`  ${year}: loading chains for ${tradable.length} symbols, ${days.size} days... `);
@@ -351,6 +374,12 @@ async function simulateMany(feed: Feed, runs: { impl: Impl; rs: Ruleset }[], o: 
     const gMon = regimeAt(w.entry);
     const gWed = regimeAt(w.mid);
     const gFri = regimeAt(w.last);
+    if (teemoRuns) {
+      const real = calls.get(i)!;
+      const fake = calls.get(shuffled.get(i)!)!;
+      Object.assign(gMon, { call: real.mon, callPlacebo: fake.mon });
+      Object.assign(gWed, { call: real.wed, callPlacebo: fake.wed });
+    }
     // levers.swing: daily bars through the run day for the swing lots, resting buys and (on an entry day) the report's names
     const swingIn = (run: Run, day: "monday" | "wednesday" | "friday", date: string, g: Regime, cands: CandidateRow[]): SwingInput | undefined => {
       const S = run.rs.levers?.swing;
@@ -461,18 +490,36 @@ async function simulateMany(feed: Feed, runs: { impl: Impl; rs: Ruleset }[], o: 
       take(run.impl.monday(run.state, { date: w.entry, expiry: monExpiry, candidates: cands, quotes: { puts: run.rs.levers?.dte ? allPuts(w.entry) : putBook(w.entry, monExpiry), calls: callBook(run, w.entry, monExpiry) }, spots: spotsOn(w.entry, held(run)), swing: swingIn(run, "monday", w.entry, gMon, cands), hold: holdIn(run), longs: longsMon(run), leaps: await leapsMon(run) }, gMon));
       remember(run, w.entry);
 
-      // Wednesday (skipped in a week too short to have one between entry and expiry)
-      if (w.mid !== w.entry && w.mid !== w.last) {
-        splitCheck(run, w.mid);
+      // levers.teemo: the check days need 200+ bars (the trend test) and every put expiry (rolls go a week out)
+      const teemo = run.rs.levers?.teemo;
+      const checkBars = (date: string) => {
         const bars: Record<string, Bar[]> = {};
         for (const s of held(run)) {
-          const b = feed.barsAsOf(s, w.mid, { strict: true, n: 60 });
+          const b = feed.barsAsOf(s, date, { strict: true, n: teemo ? 260 : 60 });
           if (b) bars[s] = b;
         }
-        const exp = run.state.current!.expiry;
-        take(run.impl.wednesday(run.state, { date: w.mid, candidates: cands, quotes: { puts: run.rs.levers?.dte ? allPuts(w.mid) : putBook(w.mid, exp), calls: callBook(run, w.mid, exp) }, spots: spotsOn(w.mid, held(run)), bars, swing: swingIn(run, "wednesday", w.mid, gWed, cands), longs: run.rs.levers?.longs ? { books: longBooks(w.mid), spots: spotsOn(w.mid, held(run)) } : undefined }, gWed));
+        return bars;
+      };
+      const exp = run.state.current!.expiry;
+      // levers.teemo.daily: the management check on the days between the runs too
+      const daily = (from: string, to: string) => {
+        if (!teemo?.daily) return;
+        for (const d of w.days.filter((x) => x > from && x < to)) {
+          splitCheck(run, d);
+          take(teemoDay(run.rs, { fees: o.fees, maxLeverage: o.maxLeverage }, run.state, { date: d, quotes: { puts: allPuts(d), calls: callBook(run, d, exp) }, spots: spotsOn(d, held(run)), bars: checkBars(d), spy: feed.barsAsOf("SPY", d, { strict: true, n: 260 }) ?? [] }));
+          remember(run, d);
+        }
+      };
+
+      // Wednesday (skipped in a week too short to have one between entry and expiry)
+      if (w.mid !== w.entry && w.mid !== w.last) {
+        daily(w.entry, w.mid);
+        splitCheck(run, w.mid);
+        const bars = checkBars(w.mid);
+        take(run.impl.wednesday(run.state, { date: w.mid, candidates: cands, quotes: { puts: run.rs.levers?.dte || teemo ? allPuts(w.mid) : putBook(w.mid, exp), calls: callBook(run, w.mid, exp) }, spots: spotsOn(w.mid, held(run)), bars, spy: teemo ? (feed.barsAsOf("SPY", w.mid, { strict: true, n: 260 }) ?? []) : undefined, swing: swingIn(run, "wednesday", w.mid, gWed, cands), longs: run.rs.levers?.longs ? { books: longBooks(w.mid), spots: spotsOn(w.mid, held(run)) } : undefined }, gWed));
         remember(run, w.mid);
-      }
+        daily(w.mid, w.last);
+      } else daily(w.entry, w.last);
 
       // Friday: interest since last Friday, then settle
       splitCheck(run, w.last);
@@ -489,7 +536,7 @@ async function simulateMany(feed: Feed, runs: { impl: Impl; rs: Ruleset }[], o: 
       const fin: FridayInput & { decide?: FridayDecideInput; swing?: SwingInput; marks?: Record<string, number>; leaps?: LeapsFridayInput } = { date: w.last, closes: spotsOn(w.last, held(run)), bars: fBars, opp: { value: (o.capital * spy) / spyStart, flows: 0 }, swing: swingIn(run, "friday", w.last, gFri, cands) };
       fin.leaps = await leapsFri(run);
       if (run.rs.levers?.fridayDecide || run.rs.levers?.fridayRollCalls) fin.decide = fridayInputs(run.rs, run.state, w.last, fin.closes);
-      if (run.rs.levers?.dte) fin.marks = marksOn(run.state, w.last);
+      if (run.rs.levers?.dte || run.rs.levers?.teemo) fin.marks = marksOn(run.state, w.last);
       const res = run.impl.friday(run.state, fin) as RunResult & { week?: WeekRow };
       take(res);
       remember(run, w.last);
@@ -806,7 +853,7 @@ export async function parityCmd() {
   if (bad) process.exit(1);
 }
 
-/** Build data/cache (see feed.ts): every core day's chains and every week's IV, for every finished symbol. `--long`: the long-dated puts for levers.dte instead. */
+/** Build data/cache (see feed.ts): every core day's chains and every week's IV, for every finished symbol. `--long`: the long-dated puts for levers.dte instead; `--rest`: the other trading days (levers.teemo.daily). */
 export async function cacheCmd() {
   const feed = await Feed.open();
   feed.useCache = false;
@@ -821,6 +868,16 @@ export async function cacheCmd() {
     days.add(w.mid);
   }
   const t0 = Date.now();
+  if (flag("rest")) {
+    // levers.teemo.daily: the trading days the core cache leaves out
+    const rest = [...new Set(weeks.flatMap((w) => w.days))].filter((d) => !days.has(d)).sort();
+    console.log(`Caching the rest days (levers.teemo.daily) for ${symbols.length} symbols, ${rest.length} chain days...`);
+    await feed.buildRestCache(symbols, rest, (s, i) => {
+      if (i % 50 === 0 || i === symbols.length - 1) console.log(`  ${i + 1}/${symbols.length} ${s}  ${Math.round((Date.now() - t0) / 1000)}s`);
+    });
+    console.log(`Wrote data/cache/chains-rest (${Math.round((Date.now() - t0) / 1000)}s)`);
+    return;
+  }
   if (flag("long")) {
     console.log(`Caching long-dated puts (levers.dte) for ${symbols.length} symbols, ${days.size} chain days...`);
     await feed.buildLongCache(symbols, [...days].sort(), (s, i) => {

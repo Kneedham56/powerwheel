@@ -39,6 +39,8 @@ import { HOLD, holdOf, holdStep, type HoldInput } from "./hold";
 import { longsBuy, longsMid, longsOf, longsSettle, type LongMidInput, type LongMondayInput } from "./longs";
 import { leapsFriday, leapsMonday, leapsOf, leapsValue, type LeapsFridayInput, type LeapsMondayInput } from "./leaps";
 import { adoptLot, inBuyZone, isSwingLot, swingCallFloor, swingEnter, swingHot, swingOf, swingWalk, type SwingInput } from "./swing";
+import type { WeekCallLevel } from "../src/lib/week-call";
+import { teemoAllowed, teemoCeiling, teemoInfo, teemoLevel, teemoManage, teemoMondayTarget, teemoOf, teemoPick, teemoSpecLots, teemoState, teemoUpdateCall, TEEMO_DEFAULTS } from "./teemo";
 
 export interface EngineOptions {
   /** dollars per contract on each option trade and on assignment or call-away (0 = the race) */
@@ -68,6 +70,9 @@ export interface Regime {
   stress?: Record<string, number | null>;
   /** levers.volSize / sellAssigned: a name's 60-day realized vol on bars through the last close before the run */
   vol?: (symbol: string) => number | null;
+  /** levers.teemo: the week's call from the close before the run (src/lib/week-call.ts), and the placebo's shuffled one */
+  call?: WeekCallLevel | null;
+  callPlacebo?: WeekCallLevel | null;
 }
 
 /** levers.fear.lock: is the hot-tape lock on (the symbol's last close above its N-day average)? */
@@ -256,9 +261,13 @@ function sellPuts(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, cands:
   const delta = day === "monday" && rs.levers?.putStrike === "delta" ? (rs.levers.deltaTarget ?? 0.2) : null;
   const v = accountValue(s, spots);
   const held = new Set(s.options.filter((x) => x.type === "put").map((x) => x.symbol));
+  // levers.teemo: the week's call decides who may get a put and what it must pay
+  const teemo = teemoOf(rs) ? teemoLevel(rs, g) : null;
   for (const [i, c] of ranked(rs, cands).entries()) {
-    const tag = `#${i + 1} ${c.stage.toLowerCase()}, score ${c.score}`;
+    const tag = teemo ? `#${i + 1} ${c.put_call}, ${teemo.replace("_", " ")} week` : `#${i + 1} ${c.stage.toLowerCase()}, score ${c.score}`;
     if (held.has(c.symbol)) continue;
+    const ti = teemo ? teemoInfo(c) : undefined;
+    if (teemo && (!ti || !teemoAllowed(teemo, ti.quality))) continue;
     const lv = rs.levers;
     if (lv?.minScore !== undefined && (c.score ?? 0) < lv.minScore) continue;
     if (lv?.noLeveraged && LEVERAGED.has(c.symbol)) continue;
@@ -287,8 +296,12 @@ function sellPuts(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, cands:
     const pm = rs.levers?.swing?.putMoves;
     const zone = pm !== undefined && c.exp_move !== null && inBuyZone(rs, c);
     const target = zone ? c.last - pm! * c.exp_move! : roc !== null ? px0 : dte ? dteTarget(rs, c, date, last) : aiTarget(rs, c);
-    const ok =
-      delta !== null
+    const tp = teemo ? teemoPick(rs, c, book, date, expiry, px0, teemo) : null;
+    const ok = tp
+      ? tp.q
+        ? [tp.q]
+        : []
+      : delta !== null
         ? book
             .filter((q) => q.expiry <= last && q.strike < px0 && q.delta !== null && Math.abs(q.delta) <= delta && capOk(q) && realMarket(rs.rules, q) && (weekly(q, date) ?? 0) >= A.minWeekly)
             .sort((a, b) => b.strike - a.strike)
@@ -305,8 +318,9 @@ function sellPuts(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, cands:
       ok.push(...book.filter((q) => q.expiry <= last && q.strike < px0 && q.delta !== null && Math.abs(q.delta) <= fb && realMarket(rs.rules, q) && (weekly(q, date) ?? 0) >= A.minWeekly).sort((a, b) => b.strike - a.strike));
     const q = ok[0];
     if (!q) {
-      const note =
-        roc === null
+      const note = tp && !tp.q
+        ? `${tag}: ${tp.why}`
+        : roc === null
           ? `${tag}: no strike at or under ${r2(target)} with a real market paying ${pct(A.minWeekly)}+ for the week`
           : `${tag}: no strike under the price (${r2(px0)}) with a real market paying ${pct(roc)}+ for the week`;
       L.add("Skipped", { ...base, strike: r2(target), note });
@@ -342,6 +356,7 @@ function sellPuts(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, cands:
     const cash = px * 100 * n - o.fees * n;
     s.cash += cash;
     held.add(c.symbol);
+    if (ti) teemoState(s).quality[c.symbol] = ti.quality;
     L.add("Sold put", {
       ...base,
       expiration: q.expiry,
@@ -352,7 +367,7 @@ function sellPuts(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, cands:
       ask: q.ask,
       cash,
       position_id: id,
-      note: `${tag}; ${pct(weekly(q, date)!)} for the week${roc !== null ? ` (aimed for ${pct(roc, 1)})` : ""}, ${pct(1 - k / c.last, 1)} below the price${q.delta !== null ? `, ${Math.abs(q.delta).toFixed(2)} delta` : ""}`,
+      note: `${tag}; ${pct(weekly(q, date)!)} for the week${roc !== null ? ` (aimed for ${pct(roc, 1)})` : tp?.q ? ` (target ${pct(tp.target)})` : ""}, ${pct(1 - k / c.last, 1)} below the price${q.delta !== null ? `, ${Math.abs(q.delta).toFixed(2)} delta` : ""}`,
     });
   }
 }
@@ -393,6 +408,8 @@ function sellCalls(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, quote
   const CC = rs.ai.coveredCall;
   for (const l of s.lots) {
     if (isBook(l) || (isSwingLot(l) && !swingOf(rs)?.calls)) continue;
+    // levers.teemo: speculative lots are on their way out (first green day), so no calls on them
+    if (teemoOf(rs) && teemoState(s).quality[l.symbol] === false) continue;
     const cover = isSwingLot(l) ? (swingOf(rs)?.callCoverage ?? rs.levers?.ccCoverage ?? 1) : (rs.levers?.ccCoverage ?? 1);
     const n = Math.floor(Math.floor(l.shares / 100) * cover + 1e-9);
     if (n < 1 || s.options.some((x) => x.type === "call" && x.symbol === l.symbol)) continue;
@@ -464,6 +481,12 @@ export function monday(rs: Ruleset, o: EngineOptions, s0: RaceState, inp: Monday
   const s: RaceState = structuredClone(s0);
   s.week += 1;
   const L = new Ledger(s, inp.date, rs.name);
+  // levers.teemo: the call from Friday's close (and the crash switch); speculative shares go on a green Monday
+  const teemo = teemoOf(rs) ? teemoLevel(rs, g) : null;
+  if (teemo) {
+    teemoUpdateCall(s, teemo);
+    teemoSpecLots(s, inp.date, inp.spots, (l) => l.mark, (l, px, why) => sellLot(rs, o, s, L, l, px, why, inp.quotes.calls));
+  }
   for (const l of s.lots) if (inp.spots[l.symbol] !== undefined) l.mark = inp.spots[l.symbol];
   const only = noOptions(rs);
   swingWalk(rs, s, L, "monday", inp.date, inp.spots, inp.swing);
@@ -499,7 +522,7 @@ export function monday(rs: Ruleset, o: EngineOptions, s0: RaceState, inp: Monday
   holdStep(rs, o.maxLeverage, s, L, inp.date, inp.hold, LEVERAGED);
   if (rs.ai.coveredCall.use && !only) sellCalls(rs, o, s, L, inp.quotes.calls, minStrike, inp.date, inp.expiry);
   const value = accountValue(s, inp.spots);
-  if (!only) sellPuts(rs, o, s, L, inp.candidates, inp.quotes.puts, inp.spots, inp.date, inp.expiry, rs.ai.exposure.monday * regimeScale(rs, g), "monday", g);
+  if (!only) sellPuts(rs, o, s, L, inp.candidates, inp.quotes.puts, inp.spots, inp.date, inp.expiry, teemo ? teemoMondayTarget(rs, teemo) : rs.ai.exposure.monday * regimeScale(rs, g), "monday", g);
   if (!only) fillPuts(rs, o, s, L, inp.quotes.puts, inp.spots, inp.date, inp.expiry, rs.ai.exposure.monday * regimeScale(rs, g));
   swingEnter(rs, o.maxLeverage, s, L, "monday", inp.date, ranked(rs, inp.candidates), inp.spots, inp.swing);
   // levers.longs: weekly calls and puts, bought after the wheel's puts (which read the account value before the buys)
@@ -513,7 +536,35 @@ export function monday(rs: Ruleset, o: EngineOptions, s0: RaceState, inp: Monday
   return { state: s, trades: L.trades, report: [] };
 }
 
-export function wednesday(rs: Ruleset, o: EngineOptions, s0: RaceState, inp: WednesdayInput & { swing?: SwingInput; longs?: LongMidInput }, g?: Regime): RunResult {
+/**
+ * levers.teemo's check on one day (Wednesday, and every other day with `daily`): speculative shares on a green close,
+ * then the puts (take profit, rolls and closes; teemo.ts teemoManage). `bars`: the held names' bars through the close
+ * before the check (at least 200 for the trend test); `spy`: SPY's, the same way.
+ */
+function teemoCheck(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, inp: { date: string; quotes: QuoteBook | { puts: QuoteBook; calls: QuoteBook }; spots: Record<string, number>; bars: Record<string, Bar[]>; spy?: Bar[] }) {
+  const q = inp.quotes as { puts: QuoteBook; calls: QuoteBook };
+  teemoSpecLots(s, inp.date, inp.spots, (l) => inp.bars[l.symbol]?.at(-1)?.close ?? null, (l, px, why) => sellLot(rs, o, s, L, l, px, why, q.calls));
+  teemoManage(rs, o.fees, s, L, inp.date, q.puts, inp.bars, inp.spots, (b, c) => stillQualifies(rs, b, inp.spy ?? [], c), (b) => stopFloor(rs, b));
+}
+
+/** levers.teemo.daily: the management check on a day between the runs (Tuesday, Thursday), plus the share stops. */
+export function teemoDay(rs: Ruleset, o: EngineOptions, s0: RaceState, inp: { date: string; quotes: { puts: QuoteBook; calls: QuoteBook }; spots: Record<string, number>; bars: Record<string, Bar[]>; spy: Bar[] }): RunResult {
+  const s: RaceState = structuredClone(s0);
+  const L = new Ledger(s, inp.date, rs.name);
+  for (const l of s.lots) if (inp.spots[l.symbol] !== undefined) l.mark = inp.spots[l.symbol];
+  teemoCheck(rs, o, s, L, inp);
+  if (rs.ai.stopBelowFloor && !rs.levers?.holdUntilGreen)
+    for (const l of [...s.lots]) {
+      if (isBook(l) || inStopGrace(l.opened, inp.date, rs.ai.stopGraceDays)) continue;
+      const bars = inp.bars[l.symbol];
+      const floor = stopFloor(rs, bars);
+      const close = bars?.at(-1)?.close;
+      if (stopHit(rs, l, close, floor)) sellLot(rs, o, s, L, l, inp.spots[l.symbol] ?? close!, stopWhy(rs, l, close!, floor), inp.quotes.calls);
+    }
+  return { state: s, trades: L.trades, report: [] };
+}
+
+export function wednesday(rs: Ruleset, o: EngineOptions, s0: RaceState, inp: WednesdayInput & { swing?: SwingInput; longs?: LongMidInput; spy?: Bar[] }, g?: Regime): RunResult {
   const s: RaceState = structuredClone(s0);
   if (!s.current) throw new Error(`wednesday ${inp.date}: no week is open`);
   const L = new Ledger(s, inp.date, rs.name);
@@ -521,7 +572,12 @@ export function wednesday(rs: Ruleset, o: EngineOptions, s0: RaceState, inp: Wed
   swingWalk(rs, s, L, "wednesday", inp.date, inp.spots, inp.swing);
   longsMid(rs, o.fees, s, L, inp.longs);
 
-  for (const x of s.options.filter((y) => y.type === "put")) {
+  // levers.teemo: the call redone on Tuesday's close, then Teemo's own management in place of the loop below
+  if (teemoOf(rs)) {
+    teemoUpdateCall(s, teemoLevel(rs, g));
+    teemoCheck(rs, o, s, L, inp);
+  }
+  for (const x of teemoOf(rs) ? [] : s.options.filter((y) => y.type === "put")) {
     const q = inp.quotes.puts[x.symbol]?.find((y) => Math.abs(y.strike - x.strike) < 1e-9 && y.expiry === x.expiration);
     const bars = inp.bars[x.symbol];
     const floor = stopFloor(rs, bars);
@@ -617,14 +673,17 @@ function stillQualifies(rs: Ruleset, bars: Bar[] | undefined, spy: Bar[], close:
 function fridayDecide(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, inp: FridayInput & { decide?: FridayDecideInput }) {
   const D = inp.decide;
   if (!D) return;
+  // levers.teemo: non-quality names and everything under the crash switch close; assignment only under the ceiling
+  const T = teemoOf(rs) ? teemoState(s) : null;
   for (const x of [...s.options]) {
     if (x.expiration > inp.date) continue;
     const c = inp.closes[x.symbol];
     if (c === undefined) continue;
     const isPut = x.type === "put";
     if (isPut ? !(rs.levers?.fridayDecide && c < x.strike) : !(rs.levers?.fridayRollCalls && c > x.strike)) continue;
-    const ok = stillQualifies(rs, D.bars[x.symbol], D.spy, c, isPut && rs.levers?.fridayDecide === "floor");
-    if (isPut && ok) continue; // take assignment
+    const closeOnly = !!T && isPut && (!T.quality[x.symbol] || T.crash);
+    const ok = stillQualifies(rs, D.bars[x.symbol], D.spy, c, isPut && rs.levers?.fridayDecide === "floor") && !(T && isPut && exposure(s) > teemoCeiling(rs, T.level) * accountValue(s) + 1e-6);
+    if (isPut && ok && !closeOnly) continue; // take assignment
     if (!isPut && !ok) continue; // let it be called away
     const q0 = (isPut ? D.today.puts : D.today.calls)[x.symbol]?.find((q) => Math.abs(q.strike - x.strike) < 1e-9 && q.expiry === x.expiration);
     const intrinsic = isPut ? x.strike - c : c - x.strike;
@@ -635,10 +694,11 @@ function fridayDecide(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, in
     // levers.maxRolls: a put already rolled that many times is closed instead (bought back)
     const rolls = ((s as RaceState & { rolls?: Record<string, number> }).rolls ??= {});
     const capped = isPut && rs.levers?.maxRolls !== undefined && (rolls[x.id] ?? 0) >= rs.levers.maxRolls;
-    const roll = capped
+    const deltaOk = (q: OptionQuote) => !T || q.delta === null || Math.abs(q.delta) < TEEMO_DEFAULTS.rollDelta;
+    const roll = capped || closeOnly
       ? undefined
       : isPut
-      ? book.filter((q) => q.expiry === D.next.expiry && q.strike <= x.strike + 1e-9 && realMarket(rs.rules, q) && credit(q)).sort((a, b) => a.strike - b.strike)[0]
+      ? book.filter((q) => q.expiry === D.next.expiry && q.strike <= x.strike + 1e-9 && deltaOk(q) && realMarket(rs.rules, q) && credit(q)).sort((a, b) => a.strike - b.strike)[0]
       : book
           .filter((q) => q.expiry === D.next.expiry && q.strike >= x.strike - 1e-9 && q.strike >= (lot?.cost ?? 0) - 1e-9 && realMarket(rs.rules, q) && credit(q))
           .sort((a, b) => b.strike - a.strike)[0];
@@ -649,7 +709,7 @@ function fridayDecide(rs: Ruleset, o: EngineOptions, s: RaceState, L: Ledger, in
     const base = { symbol: x.symbol, type: x.type, strike: x.strike, expiration: x.expiration, qty: x.contracts, price: buy, cash: cashOut, position_id: x.id };
     if (!roll) {
       const kept = (x.price - buy) * 100 * x.contracts;
-      const why = capped ? `already rolled ${rolls[x.id]} time${rolls[x.id] === 1 ? "" : "s"}, closed` : "no roll for a credit, bought back";
+      const why = closeOnly ? (T!.crash ? "crash switch on, closed" : "not a quality name, closed") : capped ? `already rolled ${rolls[x.id]} time${rolls[x.id] === 1 ? "" : "s"}, closed` : "no roll for a credit, bought back";
       delete rolls[x.id];
       L.add("Bought back", { ...base, note: `Closed at ${r2(c)}, under the strike and failing Sunday's checks; ${why} (${kept >= 0 ? "kept" : "lost"} ${usd(Math.abs(kept))})` });
       continue;
@@ -747,6 +807,7 @@ export function friday(rs: Ruleset, o: EngineOptions, s0: RaceState, inp: Friday
     if (inp.closes[l.symbol] !== undefined) l.mark = inp.closes[l.symbol];
     else if (!missing.includes(l.symbol)) missing.push(l.symbol);
   }
+  if (teemoOf(rs)) teemoSpecLots(s, inp.date, inp.closes, (l) => inp.bars?.[l.symbol]?.at(-2)?.close ?? null, (l, px, why) => sellLot(rs, o, s, L, l, px, why));
   if (rs.ai.stopBelowFloor && !rs.levers?.holdUntilGreen && inp.bars) {
     for (const l of [...s.lots]) {
       if (isBook(l) || (isSwingLot(l) && !s.options.some((x) => x.type === "call" && x.symbol === l.symbol)) || inStopGrace(l.opened, inp.date, rs.ai.stopGraceDays)) continue;
