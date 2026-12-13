@@ -29,6 +29,11 @@ repo; anyone can also run it by hand. The numbers come from [`src/lib/rules.ts`]
    and a start time. Call `get_equity_historicals` (interval "day", that start_time) for each batch; note each saved
    file. Then `get_index_historicals` for the VIX (instrument id `3b912aa2-88f9-4682-8ae3-e39520bdf4db`, interval
    "day", start about 130 days back) and save it as `vix.json`.
+   **Market caps:** `npm run prep -- fundamentals --watchlist wl.json --scan universe.json` prints batches of up to 100
+   stocks. Call `get_equity_fundamentals` for each batch and save the answers (`fund1.json`, ...). The scanner's market
+   cap column can come back blank (it did for nearly every stock on 2026-12-13); without these the $20B line drops every
+   scan name and the picks shrink to CORE names. The build stops with an error when more than a quarter of the stocks
+   have no market cap.
 4. **Earnings.** `get_earnings_calendar` with `days: 12`, `filter: "high_market_cap"` (no start date). Save it.
 5. **Manifest.** Write `manifest.json` next to the files:
 
@@ -40,6 +45,7 @@ repo; anyone can also run it by hand. The numbers come from [`src/lib/rules.ts`]
      "vix": "vix.json",
      "meta_scan": ["meta.json"],
      "universe_scan": "universe.json",
+     "fundamentals": ["fund1.json"],
      "earnings": ["<earnings file>"],
      "options": ["quotes.json"],
      "kyle_options": ["kyle_quotes.json"],

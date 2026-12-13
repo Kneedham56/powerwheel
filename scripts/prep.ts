@@ -6,6 +6,7 @@
  *
  *   npm run prep -- scans --watchlist wl.json             # preview_scan arguments to run (metadata + universe)
  *   npm run prep -- symbols --watchlist wl.json --scan <universe.json>   # what to fetch daily bars for
+ *   npm run prep -- fundamentals --watchlist wl.json --scan <universe.json>   # stocks to fetch market caps for
  *   npm run prep -- quote-plan <manifest.json>            # which puts to quote, at which expiry and strikes (+ Kyle's list)
  *   npm run prep -- context <manifest.json>               # facts to write the narrative from
  *   npm run prep -- build <manifest.json> [--dry-run]     # fact-check, settle last week's picks, save the report, log picks
@@ -42,7 +43,7 @@ import {
   type WatchItem,
   type WednesdayNarrative,
 } from "../src/lib/prep";
-import { FUNDS, RULES, RULES_VERSION, type Bar } from "../src/lib/rules";
+import { FUNDS, RULES_VERSION, type Bar } from "../src/lib/rules";
 import { KYLE_VERSION, kylePlan } from "../src/lib/kyle-picks";
 import { FRED_SERIES, crossCheck, errorsOf, factCheck, parseFredCsv, warningsOf, type CrossSource, type FactCheck, type FactIssue } from "../src/lib/prep-check";
 import { num, parseBars, parseOptions, readAnswer, type Any } from "./answers";
@@ -73,7 +74,7 @@ function parseMeta(files: string[]): Record<string, SymbolMeta> {
   const out: Record<string, SymbolMeta> = {};
   for (const r of scanRows(files)) {
     const c = r.columns ?? {};
-    out[r.ticker] = {
+    const next: SymbolMeta = {
       name: c.Name,
       sector: c.Sector || undefined,
       marketCap: num(c["Market cap"]),
@@ -83,8 +84,33 @@ function parseMeta(files: string[]): Record<string, SymbolMeta> {
       earnings: ymdFromScan(c["Earnings date"]),
       optionsVolume: num(c["Options volume"] ?? c["Average options volume"]),
     };
+    // a later file (the universe scan) never blanks out a value an earlier one had
+    const merged: Record<string, unknown> = { ...(out[r.ticker] ?? {}) };
+    for (const [k, v] of Object.entries(next)) if (v !== null && v !== undefined && v !== "") merged[k] = v;
+    out[r.ticker] = merged as SymbolMeta;
   }
   return out;
+}
+
+/** Market caps from get_equity_fundamentals answers. The scanner's "Market cap" column can come back blank
+ *  (it did for nearly every stock on 2026-12-13), which silently emptied the scan and the picks. */
+function parseFundamentals(files: string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const f of files) {
+    const a = readAnswer(f) as Any;
+    const res = a?.data?.results;
+    if (!Array.isArray(res)) throw new Error(`${f}: not a get_equity_fundamentals answer`);
+    for (const r of res) {
+      const cap = num(r.market_cap);
+      if (r.symbol && cap) out[r.symbol] = cap;
+    }
+  }
+  return out;
+}
+
+/** Stocks (not funds) whose market cap decides whether they can be picked. */
+function stockSymbols(symbols: string[]) {
+  return symbols.filter((s) => !FUNDS[s] && s !== "SPY");
 }
 
 function parseEarnings(files: string[]): EarningsEvent[] {
@@ -112,6 +138,8 @@ interface Manifest {
   vix?: string;
   meta_scan?: string[];
   universe_scan?: string;
+  /** get_equity_fundamentals answers: market caps when the scanner leaves them blank */
+  fundamentals?: string[];
   earnings?: string[];
   options?: string[];
   /** extra put quotes for Kyle's picks (quote-plan's `kyle` part); the live picks never see them */
@@ -132,6 +160,23 @@ function loadManifest(path: string) {
   return { m, at, list, cut, runDate: m.run_date ?? todayPt() };
 }
 
+/** Fill blank market caps from fundamentals, and refuse to go on when many stocks still have none:
+ *  a missing cap makes a stock "too small", so the scan names vanish without an error. */
+function withCaps(meta: Record<string, SymbolMeta>, caps: Record<string, number>, symbols: string[]) {
+  for (const [s, cap] of Object.entries(caps)) {
+    if (meta[s]?.marketCap) continue;
+    meta[s] = { ...(meta[s] ?? {}), marketCap: cap };
+  }
+  const stocks = [...new Set(stockSymbols(symbols))];
+  const missing = stocks.filter((s) => !meta[s]?.marketCap);
+  if (stocks.length >= 10 && missing.length > stocks.length / 4)
+    throw new Error(
+      `market caps are missing for ${missing.length} of ${stocks.length} stocks (e.g. ${missing.slice(0, 8).join(", ")}). ` +
+        `Run "npm run prep -- fundamentals", save the get_equity_fundamentals answers and list them under "fundamentals" in the manifest.`,
+    );
+  return meta;
+}
+
 function todayPt() {
   return new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
 }
@@ -146,7 +191,7 @@ function sundayInputs(path: string, withNarrative: boolean) {
     runDate,
     bars: cut(parseBars(list(m.daily))),
     vix: m.vix ? (cut({ VIX: Object.values(parseBars([at(m.vix)], true))[0] ?? [] }).VIX ?? []) : [],
-    meta: parseMeta(metaFiles),
+    meta: withCaps(parseMeta(metaFiles), parseFundamentals(list(m.fundamentals)), [...watchlist.map((w) => w.symbol), ...universe]),
     watchlist,
     scanSymbols: universe,
     earnings: parseEarnings(list(m.earnings)),
@@ -293,7 +338,6 @@ function cmdScans(args: string[]) {
   const universeScan = {
     filters: [
       { expression: "symbol", predicate: "PREDICATE_IN_LIST", values: ["Russell1000"] },
-      { filter_type: "FILTER_TYPE_MARKET_CAP", predicate: "PREDICATE_GREATER_THAN", values: [String(RULES.pick.minMarketCap)] },
       { filter_type: "FILTER_TYPE_AVERAGE_OPTIONS_VOLUME", interval: "1d", length: 30, predicate: "PREDICATE_GREATER_THAN", values: ["5000"] },
       { display_title: "vs 200D", expression: "distanceFrom200DaySmaRatio()", predicate: "PREDICATE_GREATER_THAN", values: ["0"] },
       { display_title: "52w pos", expression: 'pricePosInRange(candleCount=252, candlePeriod="1d")', predicate: "PREDICATE_GREATER_THAN", values: ["0.6"] },
@@ -312,6 +356,17 @@ async function cmdSymbols(args: string[]) {
   const open = [...(await openPicks("pick_log")), ...(await openPicks("kyle_pick_log"))];
   const symbols = [...new Set([...baseSymbols(), ...watch.map((w) => w.symbol), ...universe, ...open.map((p) => p.symbol)])];
   printBatches(symbols, 420);
+}
+
+function cmdFundamentals(args: string[]) {
+  const wl = opt(args, "--watchlist");
+  const watch: WatchItem[] = wl ? JSON.parse(readFileSync(wl, "utf8")) : [];
+  const scan = opt(args, "--scan");
+  const universe = scan ? scanRows([scan]).map((r) => r.ticker as string) : [];
+  const symbols = [...new Set(stockSymbols([...watch.map((w) => w.symbol), ...universe]))];
+  const batches: string[][] = [];
+  for (let i = 0; i < symbols.length; i += 100) batches.push(symbols.slice(i, i + 100));
+  console.log(JSON.stringify({ tool: "get_equity_fundamentals", note: 'save each answer; list them under "fundamentals" in the manifest', batches }, null, 2));
 }
 
 function printBatches(symbols: string[], daysBack: number) {
@@ -571,6 +626,8 @@ async function main() {
       return cmdScans(rest);
     case "symbols":
       return cmdSymbols(rest);
+    case "fundamentals":
+      return cmdFundamentals(rest);
     case "quote-plan":
       return cmdQuotePlan(need());
     case "context":
