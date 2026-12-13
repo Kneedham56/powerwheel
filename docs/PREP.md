@@ -85,7 +85,8 @@ repo; anyone can also run it by hand. The numbers come from [`src/lib/rules.ts`]
    confirming Fed dates on federalreserve.gov; market holidays and half days; big IPOs and index events. Earnings
    that matter: the watchlist's names, the mega caps and the big banks (from the calendar file).
 8b. **Second opinion.** `npm run prep -- outside` prints the newest outside read from the last 8 days (an analyst's
-    video, condensed on Kyle's PC), or `null`. If there is one, add `outside` to the narrative (below). If `null`,
+    video, condensed on Kyle's PC by the desktop app's scheduled task "fxevolution-weekly-read", Sundays about
+    10am Pacific), or `null` (his PC was off, or no new video). If there is one, add `outside` to the narrative (below). If `null`,
     leave it out and say so in the final message.
 9. **Narrative.** Write `narrative.json`:
 
