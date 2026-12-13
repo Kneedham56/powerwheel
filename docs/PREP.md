@@ -78,11 +78,15 @@ repo; anyone can also run it by hand. The numbers come from [`src/lib/rules.ts`]
    listing); treat it as not a pick. `levels_to_quote` has every market number you may quote (closes, averages,
    20-day lows and highs, moves); `lines_already_in_report` and `rules_lines` are lines the report already draws;
    `pick_groups` are the groups the picks come from; `reporting_before_friday` are watchlist names with earnings
-   before expiry.
+   before expiry. `week_call` is **the week's call** (see "The week's call" below): computed from the last close,
+   never written by you. The story explains it and never argues with it.
 8. **Research.** WebSearch (standard mode) for: what moved markets last week and why; the US economic calendar for
    this week (CPI, PPI, jobs, retail sales, PCE, GDP, jobless claims, FOMC decisions and minutes, Fed speakers),
    confirming Fed dates on federalreserve.gov; market holidays and half days; big IPOs and index events. Earnings
    that matter: the watchlist's names, the mega caps and the big banks (from the calendar file).
+8b. **Second opinion.** `npm run prep -- outside` prints the newest outside read from the last 8 days (an analyst's
+    video, condensed on Kyle's PC), or `null`. If there is one, add `outside` to the narrative (below). If `null`,
+    leave it out and say so in the final message.
 9. **Narrative.** Write `narrative.json`:
 
    ```json
@@ -119,9 +123,24 @@ repo; anyone can also run it by hand. The numbers come from [`src/lib/rules.ts`]
        "avoid": ["Chips and AI names until SMH is back above its 50-day.", "Regional banks and anything reporting before Friday."],
        "danger": ["Junk bonds floor", "S&P 500 low", "Regional banks floor", "Fear gauge"],
        "new": "Energy and industrials moved into the lead while regional banks fell to lagging."
+     },
+     "outside": {
+       "source": "FX Evolution",
+       "title": "(from the outside read)",
+       "url": "(from the outside read)",
+       "date": "YYYY-MM-DD",
+       "reads": ["3 to 6 short lines: what they see, in plain words."],
+       "agrees": "One or two sentences: where it matches this report's own data.",
+       "differs": "One or two sentences: where it doesn't, or what only they can see (dark pools, credit default swaps, options walls)."
      }
    }
    ```
+
+   **One story of the week.** The headline and `base_case` say the week's call in plain words (e.g. "Slightly red:
+   aim lower and further out") and why, from `week_call.why`. `brief.plan`'s first bullet is the target ("Aim for
+   0.65% a week on new puts"). When there's an outside read, blend it in: the base case may say where the analyst
+   agrees or what only they see, in words. Keep **their numbers inside `outside` only** (the fact-check holds every
+   other field to our bars); in `outside` their numbers are fine and are labelled as theirs on the page.
 
    - `kind`: macro, fed, earnings, opex, market, holiday, ipo or other. `importance`: high, medium or low.
      `watchlist: true` when it touches a watchlist name. Times are Eastern. Cover Monday to Friday; add next Monday
@@ -168,7 +187,8 @@ repo; anyone can also run it by hand. The numbers come from [`src/lib/rules.ts`]
     (`kyle_pick_log`). It refuses to save with fact-check errors; `--force`
     saves anyway and shows them on the page, so use it only for a check you're sure is wrong, and say so in the
     final message.
-13. **Report.** Finish with a short message (it goes to a phone): the headline, the top picks with strike and premium,
+13. **Report.** Finish with a short message (it goes to a phone): the headline, the week's call and its target, whether
+    a second opinion was added, the top picks with strike and premium,
     Kyle's picks (strike, % out, pay a week, tier),
     the 2 or 3 biggest calendar items, the fact-check line (numbers checked, errors, warnings, reviewer verdict) and
     anything that failed.
@@ -205,14 +225,33 @@ it doesn't touch `docs/RULES.md` or `src/lib/rules.ts`, only borrows their indic
   more risk, not more edge. That's why the list ranks by cushion, caps delta and filters names instead of chasing
   premium. Judge it over 8 to 12 weeks against the top picks.
 
+## The week's call
+
+How hard to push Kyle's pay targets this week, read from the last close ([`src/lib/week-call.ts`](../src/lib/week-call.ts),
+its own version tag `WEEK-…`, not `RULES_VERSION`). Not a forecast: Skynet never found a timing rule that beat a
+random one, so it sets how far out to sell, not whether the week will be up. Kyle's picks' delta caps hold at every
+level. Worst match wins:
+
+| Call | When (last close) | Target a week |
+| --- | --- | --- |
+| Mega red | VIX 30+, or SPY under its 200-day with VIX 25+ | sit out, or 0.2% far out on quality |
+| Slightly red | SPY under its 200-day, or VIX 25+, or SPY under its 50-day with VIX 20+ or HYG under its 50-day | 0.6 to 0.7% |
+| Neutral | anything else | 0.8% |
+| Slightly green | SPY over its 50- and 200-day, VIX under 18, HYG not under its 50-day | 1% |
+| Mega green | slightly green, plus VIX under 14, HYG over its 50-day and SPY within 1% of its 20-day high | 1.5% on quality names only, 1% on the rest |
+
+Wednesday redoes it on Tuesday's close: same call = on track; worse = get safer (lower target, close or roll any put
+that closes under its strike); better = room to add at the new target. Graded weekly next to Kyle's picks.
+
 ## Wednesday
 
 Run Wednesday morning before the open (the routine fires at 5am Pacific), so it's ready before the bell. Prices
 are through Tuesday's close.
 
-1. `npm run prep -- wed-symbols` prints the batches (indices, every rotation fund, the watch-level symbols, Sunday's
-   picks, Kyle's picks and the watchlist). Fetch daily bars for each batch as on Sunday.
-2. Write `wed.json`: `{"run_date": "YYYY-MM-DD", "through": "YYYY-MM-DD", "daily": [...files], "narrative": "wed-narrative.json"}`.
+1. `npm run prep -- wed-symbols` prints the batches (indices, HYG, every rotation fund, the watch-level symbols, Sunday's
+   picks, Kyle's picks and the watchlist). Fetch daily bars for each batch as on Sunday, plus the VIX as on Sunday
+   (save it as `vix.json`; the week's call needs it).
+2. Write `wed.json`: `{"run_date": "YYYY-MM-DD", "through": "YYYY-MM-DD", "daily": [...files], "vix": "vix.json", "narrative": "wed-narrative.json"}`.
    `run_date` is today (Wednesday); `through` is the last close (Tuesday, or earlier after a holiday), so a premarket
    bar for today isn't used.
 3. `npm run prep -- wed-context wed.json` prints how the indices, the watched levels, Sunday's picks and the rotation
@@ -226,10 +265,11 @@ are through Tuesday's close.
      "headline": "One sentence: how the week is going.",
      "so_far": "2 to 3 sentences: what happened since Sunday (including overnight), and which levels held or broke.",
      "whats_left": "1 to 2 sentences: the events still ahead and why they matter.",
-     "outlook": "1 to 2 sentences: is Sunday's base case on track, and what would change it into Friday.",
+     "outlook": "1 to 2 sentences: is Sunday's call on track (the context's week_call line: on track, get safer, or room to add), and what would change it into Friday.",
      "calendar_additions": []
    }
    ```
 
 6. `npm run prep -- wednesday wed.json --dry-run`, then without `--dry-run`.
-7. Finish with a short message: the headline, any level that broke or was reclaimed, and anything that failed.
+7. Finish with a short message: the headline, the week's call check (on track, get safer, room to add), any level
+   that broke or was reclaimed, and anything that failed.

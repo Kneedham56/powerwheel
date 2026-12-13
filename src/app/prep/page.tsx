@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import { param } from "@/components/ui";
 import { Sparkline } from "@/components/prep/Sparkline";
 import { loadPrep, type LogRow, loadSkynetPicks, type SkynetPicks } from "@/lib/prep-db";
-import { buildBrief, type Brief, type CalendarItem, type Check, type SundayReport, type WatchLevel, type WednesdayReport } from "@/lib/prep";
+import { buildBrief, type Brief, type CalendarItem, type Check, type OutsideRead, type SundayReport, type WatchLevel, type WednesdayReport } from "@/lib/prep";
+import { rocText, type WeekCall, type WeekCallCheck } from "@/lib/week-call";
 import { errorsOf, warningsOf, type FactCheck } from "@/lib/prep-check";
 import { dayLabel } from "@/lib/rules";
 import { KylePicks } from "@/components/prep/KylePicks";
@@ -132,6 +133,7 @@ export default async function PrepPage({ searchParams }: PageProps<"/prep">) {
     wednesday && ["midweek", "Midweek check"],
     r.kyle && ["kyle", "Kyle's picks"],
     ["this-week", "This week"],
+    r.narrative.outside && ["second-opinion", "Second opinion"],
     ["weather", "Market weather"],
     ["last-week", "Last week"],
     ["rotation", "Rotation"],
@@ -155,12 +157,13 @@ export default async function PrepPage({ searchParams }: PageProps<"/prep">) {
         </nav>
       </header>
 
-      <Hurry b={brief} w={wednesday} />
+      <Hurry b={brief} w={wednesday} call={r.week_call} check={wednesday?.week_call_check} />
 
       {wednesday && <Midweek w={wednesday} />}
 
       {r.kyle && <KylePicks k={r.kyle} log={kyleLog} />}
       <ThisWeek r={r} showRead={!!r.narrative.brief} />
+      {r.narrative.outside && <SecondOpinion o={r.narrative.outside} />}
       <Weather r={r} />
       <LastWeek r={r} log={log} />
       <Rotation r={r} b={brief} />
@@ -194,7 +197,7 @@ export default async function PrepPage({ searchParams }: PageProps<"/prep">) {
 // ---------------------------------------------------------------------------
 // In a hurry: the 30-second version
 
-function Hurry({ b, w }: { b: Brief; w: WednesdayReport | null }) {
+function Hurry({ b, w, call, check }: { b: Brief; w: WednesdayReport | null; call?: WeekCall; check?: WeekCallCheck }) {
   // on a midweek check, the danger levels show Tuesday's close
   const wed = new Map((w?.watch_levels ?? []).map((l) => [l.label, l]));
   const danger = b.danger.map((l) => {
@@ -216,6 +219,8 @@ function Hurry({ b, w }: { b: Brief; w: WednesdayReport | null }) {
           </p>
         )}
       </div>
+
+      {call && <CallStrip call={call} check={check} />}
 
       <div className="grid gap-5 lg:grid-cols-2">
         <div className="space-y-4 text-sm">
@@ -343,6 +348,75 @@ function Hurry({ b, w }: { b: Brief; w: WednesdayReport | null }) {
         </div>
       </div>
     </section>
+  );
+}
+
+const CALL_CLS: Record<string, string> = {
+  mega_green: "bg-gain text-white",
+  green: "bg-gain/15 text-gain",
+  neutral: "bg-border text-foreground",
+  red: "bg-loss/15 text-loss",
+  mega_red: "bg-loss text-white",
+};
+
+/** The week's call: how hard to push the pay target, from the last close (src/lib/week-call.ts). */
+function CallStrip({ call, check }: { call: WeekCall; check?: WeekCallCheck }) {
+  return (
+    <div className="rounded-lg border border-border p-3 text-sm" title={call.version}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium uppercase tracking-wide text-muted">This week&apos;s call</span>
+        <Pill cls={CALL_CLS[call.level]}>{call.label}</Pill>
+        <span className="font-semibold tabular-nums">Target {rocText(call.roc)} a week</span>
+        <span className="text-muted">{call.note}</span>
+      </div>
+      {check && (
+        <p className={`mt-2 font-medium ${check.verdict === "safer" ? "text-loss" : check.verdict === "press" ? "text-gain" : ""}`}>
+          Wednesday ({dayLabel(check.now.as_of)} close): {check.say}
+        </p>
+      )}
+      <div className="mt-2 grid gap-2 text-xs text-muted md:grid-cols-2">
+        <ul className="list-disc space-y-0.5 pl-4">
+          {call.why.map((t, i) => (
+            <li key={i}>{t}</li>
+          ))}
+        </ul>
+        <ul className="list-disc space-y-0.5 pl-4">
+          {call.change.map((t, i) => (
+            <li key={i}>{t}</li>
+          ))}
+        </ul>
+      </div>
+      <p className="mt-2 text-xs text-muted">
+        Read from the last close, not a forecast: no timing rule beat a random one in the backtests, so this sets how far out to sell, not whether
+        the week will be up.
+      </p>
+    </div>
+  );
+}
+
+function SecondOpinion({ o }: { o: OutsideRead }) {
+  return (
+    <Section id="second-opinion" title="Second opinion" note={<>Condensed from {o.source}&apos;s latest video. Their numbers are theirs, not checked against our data.</>}>
+      <div className="card space-y-3 text-sm">
+        <p className="font-medium">
+          <a className="underline" href={o.url} target="_blank" rel="noreferrer">
+            {o.title}
+          </a>{" "}
+          <span className="text-xs font-normal text-muted">
+            {o.source} · {dayLabel(o.date)}
+          </span>
+        </p>
+        <ul className="list-disc space-y-1 pl-5">
+          {o.reads.map((t, i) => (
+            <li key={i}>{t}</li>
+          ))}
+        </ul>
+        <div className="grid gap-3 md:grid-cols-2">
+          <ReadRow label="Agrees with our data" tone="text-gain" text={o.agrees} />
+          <ReadRow label="Differs, or only they can see" tone="text-amber-600 dark:text-amber-400" text={o.differs} />
+        </div>
+      </div>
+    </Section>
   );
 }
 

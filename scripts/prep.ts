@@ -15,6 +15,8 @@
  *   npm run prep -- wed-symbols                           # what to fetch for the Wednesday check
  *   npm run prep -- wed-context <manifest.json>
  *   npm run prep -- wednesday <manifest.json> [--dry-run]
+ *   npm run prep -- outside                                # the newest outside read (last 8 days) for the narrative's `outside`
+ *   npm run prep -- outside-save <read.json>               # save one (run on Kyle's PC after reading the video)
  *
  * All numbers come from src/lib/rules.ts via src/lib/prep.ts; the narrative is the only hand-written part.
  */
@@ -433,7 +435,8 @@ async function wednesdayReport(path: string, withNarrative: boolean) {
   const sunday = await latestSunday();
   const narrative: WednesdayNarrative =
     withNarrative && m.narrative ? JSON.parse(readFileSync(at(m.narrative), "utf8")) : { headline: "", so_far: "", whats_left: "", outlook: "" };
-  return buildWednesday({ runDate, sunday, bars: cut(parseBars(list(m.daily))), narrative });
+  const vix = m.vix ? (cut({ VIX: Object.values(parseBars([at(m.vix)], true))[0] ?? [] }).VIX ?? []) : undefined;
+  return buildWednesday({ runDate, sunday, bars: cut(parseBars(list(m.daily))), narrative, vix });
 }
 
 async function cmdWedContext(path: string) {
@@ -455,6 +458,29 @@ async function cmdWednesday(path: string, dryRun: boolean) {
     .upsert({ kind: "wednesday", week_of: r.week_of, as_of: r.as_of, rules_version: RULES_VERSION, data: r }, { onConflict: "kind,week_of" });
   if (error) throw new Error(error.message);
   console.log("saved");
+}
+
+// ---------------------------------------------------------------------------
+// outside reads (a second opinion: an analyst's latest video, condensed on Kyle's PC and saved here)
+
+/** Prints the newest outside read from the last 8 days as the narrative's `outside` field, or null. */
+async function cmdOutside() {
+  const client = createAdminClient();
+  const since = new Date(Date.now() - 8 * 86400e3).toISOString().slice(0, 10);
+  const { data, error } = await client.from("outside_reads").select("*").gte("published", since).order("published", { ascending: false }).limit(1);
+  if (error) throw new Error(error.message);
+  const r = data?.[0];
+  console.log(JSON.stringify(r ? { source: r.source, title: r.title, url: r.url, date: r.published, notes: r.notes } : null, null, 2));
+}
+
+/** Saves an outside read: {"source","title","url","published","notes": ["..."]}. Same url again replaces it. */
+async function cmdOutsideSave(path: string) {
+  const r = JSON.parse(readFileSync(path, "utf8"));
+  if (!r.source || !r.title || !r.url || !r.published || !Array.isArray(r.notes) || !r.notes.length) throw new Error("needs source, title, url, published and notes[]");
+  const client = createAdminClient();
+  const { error } = await client.from("outside_reads").upsert({ source: r.source, title: r.title, url: r.url, published: r.published, notes: r.notes }, { onConflict: "url" });
+  if (error) throw new Error(error.message);
+  console.log(`saved: ${r.source} ${r.published} "${r.title}" (${r.notes.length} notes)`);
 }
 
 // ---------------------------------------------------------------------------
@@ -561,6 +587,10 @@ async function main() {
       return cmdWedContext(need());
     case "wednesday":
       return cmdWednesday(need(), dry);
+    case "outside":
+      return cmdOutside();
+    case "outside-save":
+      return cmdOutsideSave(need());
     default:
       console.log(readFileSync(new URL(import.meta.url), "utf8").split("*/")[0]);
   }
