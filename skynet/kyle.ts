@@ -72,7 +72,7 @@ export function kyleReport(K: KyleLevers, inp: KyleSundayIn) {
   return buildKyle({ ...base, quotes });
 }
 
-const blank = (symbol: string, last: number): CandidateRow => ({
+export const blankCandidate = (symbol: string, last: number): CandidateRow => ({
   symbol,
   name: symbol,
   source: "Scan",
@@ -124,7 +124,7 @@ export function kyleCandidates(rs: Ruleset, inp: KyleSundayIn, report: Candidate
     const c = by.get(x.symbol);
     const last = c?.last ?? x.last ?? inp.bars[x.symbol]?.at(-1)?.close ?? x.strike;
     return {
-      ...(c ?? blank(x.symbol, last)),
+      ...(c ?? blankCandidate(x.symbol, last)),
       theme: x.theme,
       exp_move: c?.exp_move ?? x.em,
       iv: c?.iv ?? x.iv,

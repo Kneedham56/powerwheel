@@ -36,6 +36,12 @@ export const CACHE_MAX_DAYS = 15;
  * (and the Sunday report's weeklies check) see exactly what they saw before. Build it with `npm run skynet -- cache --long`.
  */
 export const CACHE_LONG_DAYS = 56;
+/**
+ * The rest-days cache (data/cache/chains-rest, for `levers.teemo.daily`): the same slice as data/cache/chains on the
+ * trading days that cache leaves out (each week's days other than the Friday before, entry, middle and last). Runs that
+ * ask only for the core days read exactly what they read before. Build it with `npm run skynet -- cache --rest`.
+ */
+export const REST_DIR = "chains-rest";
 
 export const addDays = (s: string, n: number) => {
   const d = new Date(`${s}T12:00:00Z`);
@@ -378,6 +384,24 @@ export class Feed {
     writeFileSync(C("manifest-long.json"), JSON.stringify({ built: new Date().toISOString(), minDays: CACHE_MAX_DAYS + 1, maxDays: CACHE_LONG_DAYS, symbols: symbols.length, from: minDay, to: maxDay }, null, 1));
   }
 
+  /** Build data/cache/chains-rest (see REST_DIR) for `symbols` on `days` (the non-core trading days). */
+  async buildRestCache(symbols: string[], days: string[], log: (s: string, i: number) => void = () => {}) {
+    mkdirSync(C(REST_DIR), { recursive: true });
+    const dayList = days.map((d) => `DATE ${sq(d)}`).join(", ");
+    const minDay = days.reduce((a, b) => (a < b ? a : b));
+    const maxDay = days.reduce((a, b) => (a > b ? a : b));
+    for (const [i, s] of symbols.entries()) {
+      if (!this.hasOptions(s)) continue;
+      try {
+        await this.con.run(`COPY (${this.chainSql(s, dayList, minDay, maxDay, CACHE_MAX_DAYS)} ORDER BY d, e, strike) TO ${sq(C(REST_DIR, `${s}.parquet`))} (FORMAT parquet)`);
+      } catch (e) {
+        console.log(`  ${s}: skipped (${String((e as Error).message).split(/\r?\n/)[0]})`);
+      }
+      log(s, i);
+    }
+    writeFileSync(C("manifest-rest.json"), JSON.stringify({ built: new Date().toISOString(), maxDays: CACHE_MAX_DAYS, symbols: symbols.length, from: minDay, to: maxDay }, null, 1));
+  }
+
   private longChains = new Map<string, DayChains>(); // date → long puts (levers.dte)
 
   /**
@@ -434,9 +458,12 @@ export class Feed {
     const fromCache = this.useCache && this.cacheMaxDays() >= maxDays;
     for (const s of symbols) {
       if (!this.hasOptions(s)) continue;
+      // the rest-days cache (levers.teemo.daily) is read beside the core one when it's there
+      const rest = C(REST_DIR, `${s}.parquet`);
+      const files = existsSync(rest) && existsSync(C("manifest-rest.json")) ? `[${sq(C("chains", `${s}.parquet`))}, ${sq(rest)}]` : sq(C("chains", `${s}.parquet`));
       const inner =
         fromCache && this.cached("chains", s)
-          ? `SELECT * FROM read_parquet(${sq(C("chains", `${s}.parquet`))}) WHERE d IN (${dayList}) AND e <= d + ${Math.round(maxDays)}`
+          ? `SELECT * FROM read_parquet(${files}) WHERE d IN (${dayList}) AND e <= d + ${Math.round(maxDays)}`
           : this.chainSql(s, dayList, minDay, maxDay, maxDays);
       const sql = `SELECT strftime(d, '%Y-%m-%d') d, strftime(e, '%Y-%m-%d') e, strike, "right", bid, ask, delta, iv, u, oi FROM (${inner})`;
       const rows = await this.rows<{ d: string; e: string; strike: number; right: string; bid: number | null; ask: number | null; delta: number | null; iv: number | null; u: number; oi: number | string | null }>(sql);

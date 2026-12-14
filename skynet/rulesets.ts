@@ -15,6 +15,7 @@ import type { LongLevers } from "./longs";
 import type { LeapLevers } from "./leaps";
 import type { PortfolioLevers } from "./portfolio";
 import type { SwingLevers } from "./swing";
+import type { TeemoLevers } from "./teemo";
 
 /** Deep copy of a type with readonly and literal types widened, so variants can change any value. */
 type Widen<T> = T extends number
@@ -144,6 +145,8 @@ export interface Levers {
   maxRolls?: number;
   /** Kyle's picks (src/lib/kyle-picks.ts) as the Sunday list: names and strikes from his list (skynet/kyle.ts). */
   kyle?: KyleLevers;
+  /** Kyle's merged ruleset (Teemo, skynet/teemo.ts): the week's call, its targets and ceilings, Kyle's management. Needs `kyle`. */
+  teemo?: TeemoLevers;
   /** Swing trading (skynet/swing.ts): buy shares low and sell them high from the same Sunday report, alone ("only") or beside the wheel ("add"). */
   swing?: SwingLevers;
   /** Buy and hold (skynet/hold.ts): the cash in the best-ranked names, sold only for a better one; alone ("only") or with the wheel on the margin above it ("add"). */
@@ -308,7 +311,7 @@ export const ETFS: string[] = [
   "XLU", "XLV", "XLY", "XME", "XOP", "XRT", "YANG", "YINN", "ZSL"
 ];
 
-export const USED_NAMES = ["Kindred", "Nasus", "Azir", "Veigar", "Talon", "Zed", "Braum", "Ornn", "Jhin", "Xayah", "Zilean", "Lux", "Taric", "Ashe", "Varus", "Shen", "Nautilus", "Seraphine", "Sivir", "Kayle", "Morgana", "Nami"]; // Sivir: renamed Seraphine before use (Kyle, Nov 30) // Nautilus: the TSLA covered-call rule in skynet/cc-study.ts (a study, not an engine ruleset)
+export const USED_NAMES = ["Kindred", "Nasus", "Azir", "Veigar", "Talon", "Zed", "Braum", "Ornn", "Jhin", "Xayah", "Zilean", "Lux", "Taric", "Ashe", "Varus", "Shen", "Nautilus", "Seraphine", "Sivir", "Kayle", "Morgana", "Nami", "Teemo"]; // Sivir: renamed Seraphine before use (Kyle, Nov 30) // Nautilus: the TSLA covered-call rule in skynet/cc-study.ts (a study, not an engine ruleset)
 
 /** The first Skynet ruleset: the live RULES and AI as of RULES_VERSION 2026.11.16.1, unchanged. */
 export const KINDRED: Ruleset = {
@@ -771,7 +774,49 @@ export const NAMI: Ruleset = {
   levers: { ...AZIR.levers, kyle: { sizeTop: 250, minPrice: 10, qualityTop: 100, earningsTerm: 1.05 } },
 };
 
-export const RULESETS: Record<string, Ruleset> = { kindred: KINDRED, "kindred-roc1": KINDRED_ROC1, nasus: NASUS, azir: AZIR, veigar: VEIGAR, talon: TALON, zed: ZED, braum: BRAUM, ornn: ORNN, jhin: JHIN, xayah: XAYAH, zilean: ZILEAN, lux: LUX, taric: TARIC, ashe: ASHE, varus: VARUS, shen: SHEN, seraphine: SERAPHINE, kayle: KAYLE, morgana: MORGANA, nami: NAMI };
+/**
+ * Teemo: Kyle's merged ruleset, FINAL 2026.12.13 (data/kyle-style/RULES-MERGED.md, local), the last bot in the race if
+ * it passes its safety test (data/skynet/teemo/PREREG.md). Kyle's list (Nami's levers.kyle stand-ins: $20B = the week's
+ * top 250 stocks by dollar volume at $10+, quality = the top 100, earnings allowed) minus the never-sell zone, traded
+ * by the week's call (src/lib/week-call.ts from the close before each run): pay target 1.5% quality / 1% rest, 1%,
+ * 0.8%, 0.65%, 0.2%; exposure ceiling 1.5x, 1.5x, 1.25x, 1x, 0.5x, Monday deploying two thirds of it; red weeks quality
+ * only. The strike is the furthest out paying the target at |delta| ≤ 0.20 (0.25 on a top setup), about one expected
+ * move out, outside the danger zone; else one tier down. Puts are bought back at 80%; under the strike or floor a quality
+ * name is kept (if it qualifies, under the ceiling) or rolled once down and out for a credit, else closed; other names
+ * close; a crash switch closes everything on a break. Shares: speculative sold on the first green day, quality held with
+ * calls at or above cost, a 10% stop from cost, the two-Sunday downtrend sale. 12% a ticker, 30% a theme. No Wednesday
+ * redeploys: the rules want 3+ days to expiry, and Wednesday has 2. No SPY 175-day gate: the call replaces it.
+ */
+export const TEEMO: Ruleset = {
+  ...NAMI,
+  name: "Teemo",
+  parent: "Nami",
+  created: "2026-12-13",
+  note: "Kyle's merged rules (FINAL 2026.12.13): his list, the week's call (targets and ceilings), 80% buybacks, quality rolls once, others close, crash switch, 10% share stop.",
+  ai: {
+    ...AZIR.ai,
+    exposure: { monday: 1, wednesday: 1, ceiling: 2 }, // levers.teemo sets the real target and ceiling from the call
+    perTicker: 0.12,
+    oneContract: 0.12,
+    perTheme: 0.3,
+    takeProfit: 0.8,
+    coveredCall: { use: true, moves: 1, minWeekly: 0.002 },
+    stopBelowFloor: true, // the share stop path; levers.shareStop makes it 10% from cost
+  },
+  levers: {
+    prep: AZIR.levers!.prep,
+    kyle: NAMI.levers!.kyle,
+    otherCap: false, // stocks with no sector on file aren't one theme (a data gap: sectors.json knows ~90 names)
+    ccCoverage: 1,
+    shareStop: 0.1,
+    fridayDecide: true,
+    maxRolls: 1,
+    wedRedeploy: false,
+    teemo: {},
+  },
+};
+
+export const RULESETS: Record<string, Ruleset> = { kindred: KINDRED, "kindred-roc1": KINDRED_ROC1, nasus: NASUS, azir: AZIR, veigar: VEIGAR, talon: TALON, zed: ZED, braum: BRAUM, ornn: ORNN, jhin: JHIN, xayah: XAYAH, zilean: ZILEAN, lux: LUX, taric: TARIC, ashe: ASHE, varus: VARUS, shen: SHEN, seraphine: SERAPHINE, kayle: KAYLE, morgana: MORGANA, nami: NAMI, teemo: TEEMO };
 
 export function getRuleset(name: string): Ruleset {
   const r = RULESETS[name.toLowerCase()];
