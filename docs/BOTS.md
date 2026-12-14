@@ -7,7 +7,8 @@ snapshot it started with, so a later edit to rulesets.ts never changes a running
 
 The bots: **Shen** (the 2027 proposal: Skynet's picks 0.6x + weekly calls 1%), **Varus** (0.7x + 2.5%), **Braum** (the
 picks as shares only), **Ashe** (the calls only, 3%) and **Seraphine** (Shen + puts sold on the margin in earnings
-weeks, Kyle's own plan; from Nov 30, 2026: her first week has no puts, since that Sunday ran without the calendar). Every bot skips ETFs. Each starts with Kyle's own account
+weeks, Kyle's own plan; from Nov 30, 2026: her first week has no puts, since that Sunday ran without the calendar) and
+**Teemo** (Kyle's merged rules, from Dec 21, 2026). Every bot skips ETFs. Each starts with Kyle's own account
 value (so the race is like for like, and a bot is ready to take over that account), and rounds calls to the nearest
 whole contract (rounding down, as the backtests do, would skip most calls at this size). Running Braum and Ashe beside Shen
 shows which half is working live.
@@ -19,6 +20,17 @@ that report earnings this week: the live Sunday prep report leaves earnings-week
 backtests' event-week test (front-week IV over 1.05x next week's) is replaced by the earnings calendar, as for the
 calls. The pure parts are in `scripts/bots-puts.ts`. If Sunday ran without the calendar, the put bots sell no puts
 that week (everything else runs).
+
+**Teemo (Kyle's merged rules, `levers.teemo`).** A put bot that trades Kyle's own list and the week's call from the
+live Sunday prep report (`prep_reports`: `data.kyle`, `data.week_call`), the real things its backtest's stand-ins
+stood in for. The Sunday ranking turns the list into Teemo's names (funds and never-sell-zone names out, floors from
+the ranking's bars; `scripts/bots-teemo.ts`, over skynet/teemo.ts) and saves them in `skynet_weeks.data.teemo`, so
+**the Sunday prep must run before the bots' Sunday ranking** (1pm vs 3pm); with no prep report Teemo sells no puts that
+week. Monday sells the furthest-out strike paying the call's target. Wednesday takes the call redone on Tuesday's
+close from the Wednesday prep report (else Sunday's), buys back at 80%, and rolls a broken quality put down and out
+once for a credit (else closes it); it sells no new puts. Friday's decide rule closes non-quality puts in the money,
+rolls or keeps quality ones, and marks rolled puts at mid. Its `starts_on` is honored: it sits out until its first
+Monday (every run skips a bot whose start is after the run's week).
 
 ## Ground rules
 
@@ -33,7 +45,7 @@ that week (everything else runs).
 ## Sunday, 3:00pm Pacific: the ranking
 
 1. `npm run bots -- symbols` prints batches of 10 symbols (the 676-stock universe in `scripts/bots-universe.json`,
-   plus SPY) and a start time (about 14 months back). Call `get_equity_historicals` (interval "day", that
+   plus SPY, the sector funds and, for Teemo, the names on this week's Sunday prep report's Kyle list) and a start time (about 14 months back). Call `get_equity_historicals` (interval "day", that
    start_time) for every batch, with helper agents (several batches each); note each saved file. Then
    `get_index_historicals` for the VIX (instrument id `3b912aa2-88f9-4682-8ae3-e39520bdf4db`, interval "day", start
    about 30 days back): `vix.json`. The symbol list includes the sector funds (the put bots' rotation quadrants).
@@ -41,8 +53,10 @@ that week (everything else runs).
    It's the put bots' list of this week's earnings names.
 3. Write `sunday.json`: `{"run_date": "YYYY-MM-DD", "daily": [<history files>], "vix": "vix.json", "earnings": ["earnings.json"]}`.
 4. `npm run bots -- rank sunday.json --dry-run`, then without `--dry-run`. It saves the week's features, the ranking
-   and the put bots' earnings names with their bars.
-5. Report: the top 10 names, how many stocks passed the size test, the VIX, and how many names report earnings.
+   and the put bots' earnings names with their bars, and Teemo's names and call from the Sunday prep report (it
+   prints `! Teemo: no Sunday prep report` if the prep hasn't run: run the prep, then rank again).
+5. Report: the top 10 names, how many stocks passed the size test, the VIX, how many names report earnings, and
+   Teemo's call and names.
 
 ## Monday, 12:30pm Pacific (3:30pm ET, the last half hour)
 
@@ -66,6 +80,7 @@ The backtests buy at Monday's close; a later fill keeps much less of the edge, s
    `min_strike` to `max_strike` expiring this week (or the 20 highest), plus the at-the-money put on the expiry nearest
    `iv_30d.expiry_near` (its IV sets the expected move). Save them in one `puts.json`, the same shape as `calls.json`.
    If the plan has `covered_calls` (assigned shares), quote those strikes this week and add them to `calls.json`.
+   Teemo's names (Kyle's list, `teemo_note`) are in `puts` with the same windows.
 6. `get_earnings_calendar` with `days: 7` (no filter; if it comes back capped, ask by the `calls` symbols). Save it
    as `earnings.json`. Names that report before their calls expire are skipped (the backtests' event-week test).
 7. Write `monday.json`: `{"date": "YYYY-MM-DD", "calls": ["calls.json"], "puts": ["puts.json"], "spots": "spots.json", "earnings": ["earnings.json"]}`.
@@ -76,8 +91,10 @@ The backtests buy at Monday's close; a later fill keeps much less of the edge, s
 ## Wednesday, 12:30pm Pacific (the put bots only)
 
 1. `npm run bots -- wed-plan`. It lists the open puts (re-quote each at its own strike and expiry), new put names
-   (the same windows as Monday), open covered calls, the names that need daily bars, and the spots.
-2. Quote them with helper agents: `puts.json` (open + new puts), `calls.json` (the covered calls), `spots.json`
+   (the same windows as Monday), Teemo's `roll_puts` (next week's strikes under each open put), open covered calls,
+   the names that need daily bars (a year of them when Teemo runs, plus SPY), and the spots. Run it after the
+   Wednesday prep (5am): Teemo reads the call redone on Tuesday's close from it.
+2. Quote them with helper agents: `puts.json` (open + new + roll puts), `calls.json` (the covered calls), `spots.json`
    (`get_equity_quotes`, include SPY), and the daily bars (`get_equity_historicals`, interval "day", the start time given).
 3. Write `wednesday.json`: `{"date": "YYYY-MM-DD", "puts": ["puts.json"], "calls": ["calls.json"], "spots": "spots.json", "daily": [<history files>]}`.
 4. `npm run bots -- wednesday wednesday.json --dry-run`, then without `--dry-run`.
@@ -86,14 +103,17 @@ The backtests buy at Monday's close; a later fill keeps much less of the edge, s
 ## Friday, 1:30pm Pacific (after the 1:00pm close)
 
 1. `npm run bots -- friday-plan` lists the symbols that need the official close (open options and held shares),
-   with about 45 days of bars (the put bots' floor stop reads a month of closes).
+   with about 45 days of bars (the put bots' floor stop reads a month of closes; a year, plus SPY, when Teemo runs).
+   With Teemo it also lists `puts`: for each put expiring today whose stock closed under its strike, a quote at its
+   own strike and next week's strikes in the window (the decide rule rolls or closes it), and a quote for each put
+   open past today (its mark). Save them in one `puts.json`.
 2. `get_equity_historicals` for those (interval "day", the start time given); note the files. If today's bar is
    missing for a name, add its last trade price to `spots.json` (it's marked provisional).
 3. Kyle's account: `get_portfolio` for the Individual account (`total_value`, `pending_deposits`), as in RACE.md's
    Friday step. Deposits or withdrawals Kyle mentioned this week go in `flows`.
 4. Optional: the 13-week T-bill yield in percent (treasury.gov daily rates) as `tbill`: idle cash earns it, as in the
    backtests.
-5. Write `friday.json`: `{"date": "YYYY-MM-DD", "daily": [...], "spots": "spots.json", "opp": {"value": <total_value>, "flows": 0, "pending": <pending_deposits>}, "tbill": 4.1}`.
+5. Write `friday.json`: `{"date": "YYYY-MM-DD", "daily": [...], "spots": "spots.json", "puts": ["puts.json"], "opp": {"value": <total_value>, "flows": 0, "pending": <pending_deposits>}, "tbill": 4.1}`.
 6. `npm run bots -- friday friday.json --dry-run`, then without `--dry-run`. Calls that expire settle at their
    intrinsic value from the close (as in the backtests), puts under the strike are assigned, assigned shares below
    their floor are sold, shares are marked, and the week is scored.
@@ -103,7 +123,8 @@ The backtests buy at Monday's close; a later fill keeps much less of the edge, s
 
 - `npm run bots -- init --start <Monday> --opp-from-race ai-vs-kyle --capital-matches-opponent` creates the
   bots (skips ones that exist). A new bot: add it to `BOTS` in `scripts/bots.ts` and run init again with its own
-  `--start`. Note: every active bot trades from the next Monday run, whatever `--start` says (the runs don't read it), so start a new bot on the coming Monday.
+  `--start`. The Monday, Wednesday and Friday runs skip a bot until the week of its `starts_on` (the Sunday ranking
+  prepares for every bot, so a new bot's first Sunday is ready).
 - **Later (more runs a week):** the engine's Monday, Wednesday and Friday steps are pure functions over the state, so
   an extra check (a daily stop, an intraday take profit) can be a new command beside `wednesday` that calls the same
   engine step with fresh quotes. The state's version check refuses two runs at once.

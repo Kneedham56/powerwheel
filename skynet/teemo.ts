@@ -30,6 +30,7 @@
 import type { CandidateRow } from "../src/lib/prep";
 import { accountValue, exposure, r2, spreadOf, type Lot, type QuoteBook, type RaceState, type Trade } from "../src/lib/race";
 import { daysTo, midOf, techAt as liveTechAt, inNeverSellZone as liveNeverSell, type Bar, type OptionQuote } from "../src/lib/rules";
+import type { KyleReport } from "../src/lib/kyle-picks";
 import { WEEK_CALL, weekCall, type WeekCallLevel } from "../src/lib/week-call";
 import { kyleReport, blankCandidate, type KyleSundayIn } from "./kyle";
 import { realMarket } from "./logic";
@@ -138,11 +139,18 @@ export type TeemoCandidate = CandidateRow & { teemo: TeemoInfo };
  * Each row keeps the report's features and adds quality, the top-tier setup and the floor/ATR for the danger zone.
  */
 export function teemoCandidates(rs: Ruleset, inp: KyleSundayIn, report: CandidateRow[]): TeemoCandidate[] {
-  const r = kyleReport(rs.levers!.kyle!, inp);
+  return teemoFromKyle(kyleReport(rs.levers!.kyle!, inp), inp.bars, report);
+}
+
+/**
+ * The same from a Kyle list already built (the backtest's stand-in list, or the live Sunday prep report's `kyle`, which
+ * the paper bot reads): its picks then the rest, in order, minus names with no bars or in the never-sell zone.
+ */
+export function teemoFromKyle(r: Pick<KyleReport, "picks" | "more">, allBars: Record<string, Bar[]>, report: CandidateRow[]): TeemoCandidate[] {
   const by = new Map(report.map((c) => [c.symbol, c]));
   const out: TeemoCandidate[] = [];
   for (const x of [...r.picks, ...r.more]) {
-    const bars = inp.bars[x.symbol];
+    const bars = allBars[x.symbol];
     const t = bars && bars.length > 20 ? liveTechAt(bars) : null;
     if (!t || liveNeverSell(t)) continue;
     const c = by.get(x.symbol);
