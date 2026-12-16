@@ -2,6 +2,7 @@ import "server-only";
 import { connection } from "next/server";
 import { createAdminClient, selectAll } from "./supabase";
 import type { RaceState, Review, Trade } from "./race";
+import type { RaceCurve } from "./race-overlay";
 
 export interface RaceWeek {
   week: number;
@@ -104,4 +105,22 @@ export async function listRaces(): Promise<RaceListItem[]> {
     out.push({ slug: r.slug, name: r.name, playbook: r.playbook ?? null, retired_on: r.retired_on ?? null, starts_on: r.starts_on, week: w?.week ?? null, ai_return: n(w?.ai_return), ai_max_drawdown: n(w?.ai_max_drawdown), opp_return: n(w?.opp_return) });
   }
   return out;
+}
+
+/** Every race's weekly returns (bot and Kyle), for the overlay chart on /race. Returns only, no dollars. */
+export async function loadRaceCurves(): Promise<RaceCurve[]> {
+  await connection();
+  const db = createAdminClient();
+  const { data: races, error } = await db.from("races").select("id, slug, name, starts_on, retired_on").order("starts_on");
+  if (error || !races) return [];
+  const weeks = await selectAll<{ race_id: string; date: string; ai_return: unknown; opp_return: unknown }>((a, b) =>
+    db.from("race_weeks").select("race_id, date, ai_return, opp_return").order("race_id").order("week").range(a, b),
+  );
+  return races.map((r) => ({
+    slug: r.slug,
+    name: r.name,
+    starts_on: String(r.starts_on).slice(0, 10),
+    retired_on: r.retired_on ?? null,
+    points: weeks.filter((w) => w.race_id === r.id).map((w) => ({ date: String(w.date).slice(0, 10), ai: Number(w.ai_return), opp: n(w.opp_return) })),
+  }));
 }

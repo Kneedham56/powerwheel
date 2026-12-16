@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { RaceChart } from "@/components/race/RaceChart";
+import { RaceOverlayChart } from "@/components/race/RaceOverlayChart";
 import { WeekTrades } from "@/components/race/WeekTrades";
 import { Expandable, OptionTypePill, PageTitle, Stat, StatusPill } from "@/components/ui";
 import { gradeAi, type GradedTrade, type RaceState, type Review, type Trade } from "@/lib/race";
 import Link from "next/link";
-import { listRaces, loadRace, type RaceListItem } from "@/lib/race-db";
+import { listRaces, loadRace, loadRaceCurves, type RaceListItem } from "@/lib/race-db";
 import { AI, RULES_VERSION, dayLabel } from "@/lib/rules";
 
 // Private page (behind the password). Kyle's side is shown as returns and per-trade results, never his account value.
@@ -292,7 +292,7 @@ function Races({ list, current }: { list: RaceListItem[]; current: string }) {
 export default async function RacePage({ searchParams }: PageProps<"/race">) {
   const sp = await searchParams;
   const slug = typeof sp.race === "string" ? sp.race : "ai-vs-kyle";
-  const [data, list] = await Promise.all([loadRace(slug), listRaces()]);
+  const [data, list, curves] = await Promise.all([loadRace(slug), listRaces(), loadRaceCurves()]);
   if (!data) {
     return (
       <div className="card max-w-xl space-y-2">
@@ -355,9 +355,13 @@ export default async function RacePage({ searchParams }: PageProps<"/race">) {
         <Stat label={`${who} paper account`} value={usd(last?.ai_value)} sub={`started with ${usd(race.capital)}`} />
       </div>
 
-      <Section id="chart" title="Cumulative return by week" note="Both start at zero. Kyle's line is the Individual account, adjusted for the deposits and withdrawals the Friday run knows about.">
+      <Section
+        id="chart"
+        title="Every race, cumulative return"
+        note="All the bots and Kyle on one chart, each starting at zero on the date picked above it; a race that began later starts at zero on its own start. The open race's line is heavier; click a name to hide it. Kyle's line is the Individual account, adjusted for the deposits and withdrawals the Friday run knows about."
+      >
         <div className="card">
-          <RaceChart data={weeks.map((w) => ({ label: w.week === 0 ? "Start" : `Wk ${w.week}`, date: w.date, ai: w.ai_return, kyle: w.opp_return }))} />
+          <RaceOverlayChart curves={curves} current={slug} />
         </div>
       </Section>
 
