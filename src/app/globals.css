@@ -9,6 +9,15 @@
   --accent: #2a78d6;
   --gain: #13804f;
   --loss: #c2372b;
+  /* chart series, fixed order (race 1, race 2, …): blue, orange, aqua, yellow, magenta, green, violet, red */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -21,6 +30,14 @@
     --accent: #5b9cf0;
     --gain: #3fbf85;
     --loss: #ef6b5f;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-6: #0aac23;
+    --series-7: #9887ef;
+    --series-8: #eb6263;
   }
 }
 
