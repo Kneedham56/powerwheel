@@ -37,6 +37,7 @@ import {
   type WednesdayInput,
   type WeekRow,
 } from "../src/lib/race";
+import { calendar } from "../src/lib/market-days";
 import { AI, FUNDS, midOf, RULES, RULES_VERSION, type Bar, type OptionQuote } from "../src/lib/rules";
 import { friday, LEVERAGED, monday, ranked, regimeScale, teemoDay, wednesday, type EngineOptions, type FridayDecideInput, type Regime } from "./engine";
 import { addDays, DATA_DIR, Feed } from "./feed";
@@ -819,6 +820,8 @@ function writeRun(feed: Feed, rs: Ruleset, o: SimOptions, out: RunOutput, t0: nu
  * src/lib's prep and race. Every Sunday's candidates and every trade must match.
  */
 export async function parityCmd() {
+  // the frozen backtest code aims at Friday even in holiday weeks; the live code doesn't. Compare them on the same calendar.
+  calendar.holidays = false;
   const { feed, o } = await setup("2024-01-01", "2024-06-30");
   const po: SimOptions = { ...o, fees: 0, interest: false, quiet: true };
   const live = liveRuleset(RULES, AI, RULES_VERSION);

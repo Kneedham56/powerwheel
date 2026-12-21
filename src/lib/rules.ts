@@ -8,6 +8,8 @@
  * Pure functions only: no Next.js, no database, no network (scripts import this directly).
  */
 
+import { weekExpiry } from "./market-days";
+
 export const RULES_VERSION = "2026.12.11";
 
 export const RULES = {
@@ -375,12 +377,12 @@ export function ymd(d: Date) {
   return d.toISOString().slice(0, 10);
 }
 
-/** The first Friday at least `minExpiryDays` after `from` (YYYY-MM-DD). */
+/** The weekly expiry at least `minExpiryDays` after `from` (YYYY-MM-DD): that Friday, or Thursday when Friday is a market holiday. */
 export function targetExpiry(from: string) {
   const d = new Date(`${from}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + RULES.pick.minExpiryDays);
   while (d.getUTCDay() !== 5) d.setUTCDate(d.getUTCDate() + 1);
-  return ymd(d);
+  return weekExpiry(ymd(d));
 }
 
 /** Calendar days from `from` to the expiry's 4pm ET close (≈ 21:00 UTC). */

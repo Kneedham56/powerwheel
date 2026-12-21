@@ -12,6 +12,7 @@
  *   npm run bots -- monday <monday.json> [--dry-run]    # Monday: every bot's entry
  *   npm run bots -- wed-plan                            # Wednesday (put bots): what to quote and fetch
  *   npm run bots -- wednesday <wednesday.json> [--dry-run]  # Wednesday: take profit, stops, new puts
+ *   npm run bots -- today                               # is the week's entry or settlement due today? (holiday weeks, missed runs)
  *   npm run bots -- friday-plan                         # Friday: the closes to fetch
  *   npm run bots -- friday <friday.json> [--dry-run]    # Friday: settle and score the week
  */
@@ -32,6 +33,7 @@ import { isTeemo, kyleNames, rollWindow, teemoWeek, wednesdayCall, type PrepSund
 import type { FridayDecideInput } from "../skynet/engine";
 import type { WeekCallCheck } from "../src/lib/week-call";
 import { midOf } from "../src/lib/rules";
+import { dueRuns, isTradingDay, lastTradingDay, weekExpiry } from "../src/lib/market-days";
 
 const db = createAdminClient();
 const EO = { fees: 0.03, maxLeverage: 2 };
@@ -285,7 +287,7 @@ async function cmdRank(path: string, dryRun: boolean) {
   const earnFiles = files(path, m.earnings);
   if (earnFiles.length) {
     const earn = readEarnings(earnFiles);
-    const fri = addDays(wk, 4);
+    const fri = weekExpiry(wk);
     const events = big
       .filter((s) => !ETFS.includes(s) && !(s in FUNDS) && earn.has(s) && putEvent(earn.get(s)!, wk, fri))
       .map((s) => ({ symbol: s, ...earn.get(s)! }));
@@ -324,10 +326,22 @@ async function cmdRank(path: string, dryRun: boolean) {
 /** The names a bot could buy calls on this week, in ranking order: the top of the ranking for the call books. */
 const CALL_DEPTH = 15;
 
+/** Which of the week's runs are due, so a holiday or a missed run never costs a week. One bot that still needs a run makes it due. */
+async function cmdToday(date: string) {
+  const each: ({ bot: string } & ReturnType<typeof dueRuns>)[] = [];
+  for (const b of await bots(date)) each.push({ bot: b.playbook, ...dueRuns((await loadState(b)).state, date) });
+  const pick = (k: "entry" | "settle") => {
+    const due = each.find((e) => e[k].do === "settle first") ?? each.find((e) => e[k].do === "run") ?? each[0];
+    return due ? { ...due[k], bots: each.filter((e) => e[k].do === due[k].do).map((e) => e.bot) } : null;
+  };
+  console.log(JSON.stringify({ today: date, trading_day: isTradingDay(date), expiry: weekExpiry(weekOf(date)), entry: pick("entry"), settle: pick("settle") }, null, 2));
+}
+
 async function cmdPlan(date: string) {
   const { week_of, data } = await weekFor(date);
   const bs = await bots(date);
-  const friday = addDays(week_of, 4);
+  const friday = weekExpiry(week_of); // Thursday when Friday is a holiday
+  const nextFriday = weekExpiry(addDays(week_of, 7));
   const held = new Set<string>();
   const covered: { symbol: string; min_strike: number; max_strike: number }[] = [];
   const putNames = new Set<string>();
@@ -351,9 +365,9 @@ async function cmdPlan(date: string) {
   console.log(JSON.stringify({
     week_of,
     expiry: friday,
-    next_expiry: addDays(friday, 7),
+    next_expiry: nextFriday,
     spots: { symbols: spots, why: "live prices: the share books buy and mark at these; get_equity_quotes, save {SYM: last_trade_price}" },
-    calls: callNames.map((t) => ({ symbol: t.symbol, close: t.price, this_week: { expiry: friday, min_strike: +(t.price * 0.99).toFixed(2), max_strike: +(t.price * 1.15).toFixed(2), note: "every strike in the window, or up to 10 nearest 0.3 delta" }, next_week_atm: { expiry: addDays(friday, 7), strike_near: t.price } })),
+    calls: callNames.map((t) => ({ symbol: t.symbol, close: t.price, this_week: { expiry: friday, min_strike: +(t.price * 0.99).toFixed(2), max_strike: +(t.price * 1.15).toFixed(2), note: "every strike in the window, or up to 10 nearest 0.3 delta" }, next_week_atm: { expiry: nextFriday, strike_near: t.price } })),
     ...(anyPuts
       ? {
           puts: [...putNames].sort().filter((s) => close(s) !== null).map((s) => putWindow(s, close(s)!, friday)),
@@ -369,7 +383,7 @@ async function cmdPlan(date: string) {
         }
       : {}),
     earnings: "get_earnings_calendar (days 7): names reporting before the calls expire are skipped. Save the answer and list it in monday.json's earnings.",
-    note: "If a name has no contracts expiring this Friday, use this week's last expiry (a holiday Thursday). Next week's at-the-money call is a fallback event-week test when no calendar is given.",
+    note: "expiry is the week's last trading day (Thursday when Friday is a holiday). If a name has no contracts then, use its last expiry this week. Next week's at-the-money call is a fallback event-week test when no calendar is given.",
   }, null, 2));
 }
 
@@ -394,12 +408,13 @@ async function cmdMonday(path: string, dryRun: boolean) {
   const spots = json<Record<string, number>>(path, m.spots) ?? {};
   const calls = files(path, m.calls).length ? parseOptions(files(path, m.calls), "call") : {};
   const puts = files(path, m.puts).length ? parseOptions(files(path, m.puts), "put") : {};
-  const friday = addDays(week_of, 4);
+  if (!isTradingDay(date)) throw new Error(`REFUSED: the market is closed on ${date}. Nothing saved.`);
+  const friday = weekExpiry(week_of);
   const expiryOf = (sym: string) => [...new Set((calls[sym] ?? []).map((q) => q.expiry))].sort().filter((e) => e >= date && e <= friday).at(-1);
-  const weekExpiry = Object.keys(calls).map(expiryOf).filter(Boolean).sort().at(-1) ?? friday;
-  const prevMonday = addDays(date, -7);
-  const monthly = date.slice(0, 7) !== prevMonday.slice(0, 7);
-  const mo = Number(date.slice(5, 7));
+  const callExpiry = Object.keys(calls).map(expiryOf).filter(Boolean).sort().at(-1) ?? friday;
+  // by the week's Monday, so a Tuesday entry (a Monday holiday) keeps the month's and quarter's review
+  const monthly = week_of.slice(0, 7) !== addDays(week_of, -7).slice(0, 7);
+  const mo = Number(week_of.slice(5, 7));
   // the regime reads closes through Friday (the last close before Monday's run), as in the backtests
   const g: Regime = { spy: data.spy, vix: data.vix, px: spots.SPY ? { SPY: spots.SPY } : {} };
   // The event-week test. The backtests skip a name when this week's ATM IV is over 1.05x next week's (term), a stand-in
@@ -412,7 +427,7 @@ async function cmdMonday(path: string, dryRun: boolean) {
   const feats: Record<string, Record<string, number | null>> = {};
   for (const sym of Object.keys(calls)) {
     if (!data.long[sym] || spots[sym] === undefined) continue;
-    const exp = expiryOf(sym) ?? weekExpiry;
+    const exp = expiryOf(sym) ?? callExpiry;
     const ratio = termRatio(calls[sym], spots[sym], exp);
     const e = earn.get(sym);
     const event = !!e && e.date <= exp && (e.date > date || (e.date === date && e.timing !== "am"));
@@ -461,10 +476,10 @@ async function cmdMonday(path: string, dryRun: boolean) {
         } as HoldInput
       : undefined;
     const longs: LongMondayInput | undefined = rs.levers?.longs
-      ? { feats, big: Object.keys(feats), funds: Object.keys(FUNDS), expiry: weekExpiry, books: (sym, type) => (type === "call" ? (calls[sym] ?? []) : []), spots, riskOn: regimeScale(rs, g) >= 1 }
+      ? { feats, big: Object.keys(feats), funds: Object.keys(FUNDS), expiry: callExpiry, books: (sym, type) => (type === "call" ? (calls[sym] ?? []) : []), spots, riskOn: regimeScale(rs, g) >= 1 }
       : undefined;
     const gb: Regime = teemo ? { ...g, call: data.teemo?.call ?? null } : g;
-    const res = skyMonday(rs, EO, state, { date, expiry: weekExpiry, candidates: cands, quotes: { puts: sellsPuts(rs) ? puts : {}, calls: sellsPuts(rs) ? calls : {} }, spots, hold, longs }, gb);
+    const res = skyMonday(rs, EO, state, { date, expiry: callExpiry, candidates: cands, quotes: { puts: sellsPuts(rs) ? puts : {}, calls: sellsPuts(rs) ? calls : {} }, spots, hold, longs }, gb);
     const bought = res.trades.filter((t) => t.action !== "Skipped");
     console.log(`\n${b.name}: ${bought.length} trades`);
     for (const t of bought) console.log(`  ${t.action} ${t.symbol} ${t.type === "shares" ? "" : `${t.strike} ${t.type} ${t.expiration} `}x${t.qty} @ ${t.price}  ${t.note ?? ""}`.trimEnd());
@@ -496,7 +511,7 @@ async function cmdWedPlan(date: string) {
   const quote = new Map<string, number>();
   const bars = new Set<string>();
   const spots = new Set<string>(["SPY"]);
-  let expiry = addDays(week_of, 4);
+  let expiry = weekExpiry(week_of);
   const rolls: ReturnType<typeof rollWindow>[] = [];
   let teemo = false;
   for (const b of await putBots(date)) {
@@ -590,7 +605,8 @@ interface LongPos {
 /** A bot whose ruleset runs the Friday decide rule (Teemo): it rolls or closes puts in the money instead of taking every assignment. */
 const decides = (rs: Ruleset) => !!rs.levers?.fridayDecide;
 
-async function cmdFridayPlan(date: string) {
+async function cmdFridayPlan(day: string) {
+  const date = lastTradingDay(day); // a holiday Friday settles as Thursday
   const syms = new Set<string>();
   const expiring: ReturnType<typeof rollWindow>[] = [];
   const later: { symbol: string; strike: number; expiry: string }[] = [];
@@ -638,7 +654,7 @@ async function cmdFridayPlan(date: string) {
 
 /** The Friday decide rule's inputs (backtest.ts fridayInputs, from the routine's files): bars through today's close, today's and next week's put quotes. */
 function decideInput(date: string, bars: Record<string, Bar[]>, puts: Record<string, OptionQuote[]>): FridayDecideInput {
-  const next = [...new Set(Object.values(puts).flat().map((q) => q.expiry))].filter((e) => e > date && e <= addDays(date, 10)).sort()[0] ?? addDays(date, 7);
+  const next = [...new Set(Object.values(puts).flat().map((q) => q.expiry))].filter((e) => e > date && e <= addDays(date, 10)).sort()[0] ?? weekExpiry(addDays(date, 7));
   const today: Record<string, OptionQuote[]> = {};
   const nextBook: Record<string, OptionQuote[]> = {};
   for (const [s, rows] of Object.entries(puts)) {
@@ -663,12 +679,17 @@ function marksFor(state: RaceState, date: string, puts: Record<string, OptionQuo
 
 async function cmdFriday(path: string, dryRun: boolean) {
   const m = JSON.parse(readFileSync(path, "utf8")) as { date?: string; daily?: string[]; spots?: string; puts?: string[]; opp?: { value: number; flows?: number; pending?: number } | null; tbill?: number };
-  const date = m.date ?? todayPt();
-  const bars = files(path, m.daily).length ? parseBars(files(path, m.daily)) : {};
+  const date = lastTradingDay(m.date ?? todayPt()); // a holiday Friday settles as Thursday, at Thursday's closes
+  const all = files(path, m.daily).length ? parseBars(files(path, m.daily)) : {};
+  const bars = Object.fromEntries(Object.entries(all).map(([s, b]) => [s, b.filter((x) => x.date <= date)]));
   const spots = json<Record<string, number>>(path, m.spots) ?? {};
   const puts = files(path, m.puts).length ? parseOptions(files(path, m.puts), "put") : {};
   for (const b of await bots(date)) {
     const { state, version } = await loadState(b);
+    if (dueRuns(state, date).settle.why.includes("already")) {
+      console.log(`${b.slug}: REFUSED, the week of ${weekOf(date)} is already settled.`);
+      continue;
+    }
     const closes: Record<string, number> = {};
     const provisional: string[] = [];
     const syms = [...state.lots.map((l) => l.symbol), ...state.options.map((o) => o.symbol), ...((state as RaceState & { longs?: LongPos[] }).longs ?? []).map((p) => p.symbol)];
@@ -774,6 +795,8 @@ async function main() {
   switch (cmd) {
     case "init":
       return cmdInit(flags(args));
+    case "today":
+      return cmdToday(date);
     case "status":
       return cmdStatus();
     case "symbols":
@@ -793,7 +816,7 @@ async function main() {
     case "friday":
       return cmdFriday(file!, dry);
     default:
-      console.log("npm run bots -- init|status|symbols|rank|plan|monday|wed-plan|wednesday|friday-plan|friday (see scripts/bots.ts)");
+      console.log("npm run bots -- init|today|status|symbols|rank|plan|monday|wed-plan|wednesday|friday-plan|friday (see scripts/bots.ts)");
   }
 }
 

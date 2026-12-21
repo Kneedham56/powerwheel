@@ -4,6 +4,7 @@
  * Claude pulls market data with the Robinhood connector (read-only), saves each raw answer to a file, and runs:
  *
  *   npm run race -- status                              # the race, the paper account and the open week
+ *   npm run race -- today                               # is the week's entry or settlement due today? (holiday weeks, missed runs)
  *   npm run race -- plan monday|wednesday [--spots f]   # what to quote (puts, covered calls) and which bars to fetch
  *   npm run race -- monday <manifest.json> [--dry-run]
  *   npm run race -- wednesday <manifest.json> [--dry-run]
@@ -40,7 +41,8 @@ import {
   type WeekRow,
 } from "../src/lib/race";
 import { buildChains } from "../src/lib/reports";
-import { RULES_VERSION, targetExpiry, type Bar } from "../src/lib/rules";
+import { dueRuns, isTradingDay, lastTradingDay, mondayOf, weekExpiry } from "../src/lib/market-days";
+import { RULES_VERSION, type Bar } from "../src/lib/rules";
 import type { PositionRow } from "../src/lib/types";
 import { num, parseBars, parseOptions, type Any } from "./answers";
 
@@ -49,13 +51,6 @@ const db = createAdminClient();
 
 function todayPt() {
   return new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
-}
-
-/** Monday of a date's week. */
-function mondayOf(date: string) {
-  const d = new Date(`${date}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
-  return d.toISOString().slice(0, 10);
 }
 
 // ---------------------------------------------------------------------------
@@ -196,12 +191,18 @@ async function cmdStatus() {
   for (const w of weeks) console.log(`  week ${w.week} ${w.date}: AI ${(Number(w.ai_return) * 100).toFixed(2)}%  Kyle ${w.opp_return === null ? "—" : (Number(w.opp_return) * 100).toFixed(2) + "%"}`);
 }
 
+/** Which of the week's runs are due, so a holiday or a missed run never costs a week. */
+async function cmdToday(date: string) {
+  const { state } = await loadState(await getRace());
+  console.log(JSON.stringify({ today: date, trading_day: isTradingDay(date), expiry: weekExpiry(date), ...dueRuns(state, date) }, null, 2));
+}
+
 async function cmdPlan(kind: "monday" | "wednesday", spotsPath: string | undefined, date: string) {
   const race = await getRace();
   const { state } = await loadState(race);
   const report = await sundayFor(date);
   const spots: Record<string, number> = spotsPath ? JSON.parse(readFileSync(spotsPath, "utf8")) : {};
-  const expiry = kind === "wednesday" && state.current ? state.current.expiry : targetExpiry(date);
+  const expiry = kind === "wednesday" && state.current ? state.current.expiry : weekExpiry(date);
   const plan = quotePlan(state, kind, report.candidates, expiry, spots);
   console.log(`# ${kind} plan for ${date}: Sunday report of ${report.week_of} (rules ${report.rules_version}), ${report.candidates.filter((c) => c.eligible).length} eligible candidates`);
   console.log(`# spots needed (lots${kind === "wednesday" ? " and open puts" : ""}): ${[...new Set([...state.lots.map((l) => l.symbol), ...(kind === "wednesday" ? state.options.map((o) => o.symbol) : [])])].join(", ") || "none"}`);
@@ -212,8 +213,9 @@ async function cmdMonday(path: string, dryRun: boolean) {
   const race = await getRace();
   const { state, version } = await loadState(race);
   const { date, puts, calls, spots } = loadManifest(path);
+  if (!isTradingDay(date)) throw new Error(`REFUSED: the market is closed on ${date}. Nothing saved.`);
   const report = await sundayFor(date);
-  const res = run(() => monday(state, { date, expiry: targetExpiry(date), candidates: report.candidates, quotes: { puts, calls }, spots }));
+  const res = run(() => monday(state, { date, expiry: weekExpiry(date), candidates: report.candidates, quotes: { puts, calls }, spots }));
   print(res);
   if (dryRun) return console.log("dry run: nothing saved");
   await save(race, version, res);
@@ -238,7 +240,8 @@ async function opponentChains(race: Race) {
   return buildChains(rows);
 }
 
-async function cmdFridayPlan(date: string, withReview: boolean) {
+async function cmdFridayPlan(day: string, withReview: boolean) {
+  const date = lastTradingDay(day); // a holiday Friday settles as Thursday
   const race = await getRace();
   const { state } = await loadState(race);
   const from = mondayOf(date);
@@ -260,7 +263,10 @@ async function cmdFridayPlan(date: string, withReview: boolean) {
 async function cmdFriday(path: string, dryRun: boolean, withReview: boolean) {
   const race = await getRace();
   const { state, version } = await loadState(race);
-  const { m, date, bars, spots } = loadManifest(path);
+  const { m, date: day, bars: all, spots } = loadManifest(path);
+  const date = lastTradingDay(day); // a holiday Friday settles as Thursday, at Thursday's closes
+  const bars = Object.fromEntries(Object.entries(all).map(([s, b]) => [s, b.filter((x) => x.date <= date)]));
+  if (dueRuns(state, date).settle.why.includes("already")) throw new Error(`REFUSED: the week of ${mondayOf(date)} is already settled. Nothing saved.`);
   const closes: Record<string, number> = {};
   const provisional: string[] = [];
   const closeOn = (sym: string, day: string) => (bars[sym] as Bar[] | undefined)?.find((b) => b.date === day)?.close;
@@ -452,6 +458,8 @@ async function main() {
   switch (cmd) {
     case "status":
       return cmdStatus();
+    case "today":
+      return cmdToday(date);
     case "plan":
       if (pos[0] !== "monday" && pos[0] !== "wednesday") throw new Error("usage: plan monday|wednesday [--spots spots.json] [--date YYYY-MM-DD]");
       return cmdPlan(pos[0], f.spots, date);

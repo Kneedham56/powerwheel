@@ -58,19 +58,25 @@ Monday (every run skips a bot whose start is after the run's week).
 5. Report: the top 10 names, how many stocks passed the size test, the VIX, how many names report earnings, and
    Teemo's call and names.
 
-## Monday, 12:30pm Pacific (3:30pm ET, the last half hour)
+## Monday, 12:30pm Pacific (3:30pm ET, the last half hour; Tuesday after a Monday holiday or a missed run)
 
 The backtests buy at Monday's close; a later fill keeps much less of the edge, so this runs in the last half hour.
 
-1. `get_equity_quotes ["SPY"]`. If the last trade isn't from today (a holiday), stop: the bots skip the week.
+0. `npm run bots -- today`. Go by `entry.do`: **skip** means there's nothing to do (say why in one line and stop: no
+   push notification); **run** means carry on; **settle first** means last week was never settled: run section "Friday"
+   for these accounts with `entry.date` as the date (in `friday-plan --date` and `friday.json`), then carry on here.
+   The routine also fires on Tuesday, as the entry after a Monday holiday and the second try when Monday's run failed.
+1. `get_equity_quotes ["SPY"]`. If the last trade isn't from today, the market is closed for a reason the calendar
+   doesn't know: stop and report it (Tuesday's run makes the entry).
 2. `npm run bots -- plan`. It lists `spots` (names to price) and `calls` (the top names to quote).
 3. `get_equity_quotes` for the `spots` symbols (batches); save `spots.json` as `{"SYM": last_trade_price}`, and
    include SPY.
 4. Quote the calls with helper agents (a few symbols each): for each name, `get_option_instruments` (chain_symbol,
    type call, expiration_dates = this week's expiry), then `get_option_quotes` for every strike from `min_strike` to
    `max_strike` (or the 10 nearest 0.3 delta). Also quote next week's at-the-money call (the strike nearest
-   `strike_near`, expiry `next_week_atm.expiry`): the bots compare the two IVs to skip earnings weeks. If a name has
-   no contracts this Friday, use this week's last expiry. Save every row in one `calls.json`:
+   `strike_near`, expiry `next_week_atm.expiry`): the bots compare the two IVs to skip earnings weeks. The plan's expiry
+   is already the week's last trading day (Thursday when Friday is a holiday). If a name has no contracts then, use its
+   last expiry this week. Save every row in one `calls.json`:
 
    ```json
    { "NVDA": [{ "strike": 190, "expiry": "2026-12-04", "bid": 1.10, "ask": 1.14, "mark": 1.12, "delta": 0.31, "iv": 0.42, "open_interest": 5120 }] }
@@ -90,6 +96,7 @@ The backtests buy at Monday's close; a later fill keeps much less of the edge, s
 
 ## Wednesday, 12:30pm Pacific (the put bots only)
 
+0. `npm run bots -- today`: if `trading_day` is false, stop.
 1. `npm run bots -- wed-plan`. It lists the open puts (re-quote each at its own strike and expiry), new put names
    (the same windows as Monday), Teemo's `roll_puts` (next week's strikes under each open put), open covered calls,
    the names that need daily bars (a year of them when Teemo runs, plus SPY), and the spots. Run it after the
@@ -100,11 +107,16 @@ The backtests buy at Monday's close; a later fill keeps much less of the edge, s
 4. `npm run bots -- wednesday wednesday.json --dry-run`, then without `--dry-run`.
 5. Report: what each put bot bought back (and why), stopped out, or sold.
 
-## Friday, 1:30pm Pacific (after the 1:00pm close): the bots and the AI
+## Friday, 1:30pm Pacific (after the 1:00pm close; Thursday when Friday is a holiday): the bots and the AI
 
 One run settles every paper account: the Skynet bots and the AI from the AI-vs-Kyle race ([RACE.md](RACE.md)). They
 share the same prices and the same `friday.json`. There is no written review.
 
+0. `npm run bots -- today` and `npm run race -- today`. Go by each one's `settle.do`: **skip** means that side has
+   nothing to do; **run** means settle it, with `settle.date` as the date in every command and file below. If both say
+   skip, say why in one line and stop (no push notification). The routine fires on Thursday and Friday: Thursday only
+   does something when Friday is a market holiday (the week's options expire that Thursday), and Friday then only if
+   Thursday's run failed. A week still open on Monday is settled by Monday's run.
 1. Run both plans: `npm run bots -- friday-plan` and `npm run race -- friday-plan`. Each lists the symbols that need the
    official close (open options and held shares) and a start time. The bots' is about 45 days back (the put bots'
    floor stop reads a month of closes), or a year, plus SPY, when Teemo runs. With Teemo it also lists `puts`: for

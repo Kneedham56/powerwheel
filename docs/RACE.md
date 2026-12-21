@@ -29,11 +29,21 @@ Every quote file is compact JSON, one array per symbol (the same shape the prep 
 Copy `bid_price` as it is (a 0 bid stays 0). Puts and calls go in separate files. A symbol with no contracts that
 Friday goes in the manifest's `no_weekly` list.
 
-## Monday, 7:00am Pacific (30 minutes after the open)
+## Every week trades
 
-1. `get_equity_quotes ["SPY"]`. If the last trade isn't from today (a holiday), stop: Friday records a no-trade week.
-2. `npm run race -- status` to see the open week, the shares held and the options open. If a week is still open
-   (Friday didn't run), stop and report it.
+A holiday or a failed run must never cost a week: the data can't be had later. `src/lib/market-days.ts` knows the
+market's holidays. The entry is on the week's first trading day, options expire on its last one (Thursday when Friday
+is a holiday), and that's when the week settles. `npm run race -- today` (and `npm run bots -- today`) says what's due.
+
+## Monday, 7:00am Pacific (30 minutes after the open; Tuesday after a Monday holiday or a missed run)
+
+0. `npm run race -- today`. Go by `entry.do`: **skip** means there's nothing to do (say why in one line and stop: no
+   push notification); **run** means carry on; **settle first** means last week was never settled: run section "Friday"
+   for these accounts with `entry.date` as the date (in `friday-plan --date` and `friday.json`), then carry on here.
+   The routine also fires on Tuesday, as the entry after a Monday holiday and the second try when Monday's run failed.
+1. `get_equity_quotes ["SPY"]`. If the last trade isn't from today, the market is closed for a reason the calendar
+   doesn't know: stop and report it (Tuesday's run makes the entry).
+2. `npm run race -- status` to see the open week, the shares held and the options open.
 3. `get_equity_quotes` for every lot; save `spots.json` as `{"SYM": last_trade_price}`.
 4. `npm run race -- plan monday --spots spots.json`. It reads this week's Sunday report from the database and lists:
    `puts` (symbol, `min_strike` to `max_strike`), `calls` (covered calls on held shares, strikes at or above
@@ -48,7 +58,7 @@ Friday goes in the manifest's `no_weekly` list.
 
 ## Wednesday, 7:00am Pacific (after the 5am Wednesday prep)
 
-1. `npm run race -- status`. If no week is open, stop.
+1. `npm run race -- today`: if `trading_day` is false, stop. `npm run race -- status`: if no week is open, stop.
 2. `get_equity_quotes` for every open option's name and every lot; save `spots.json`.
 3. `npm run race -- plan wednesday --spots spots.json`. It lists the open puts (to re-quote at their own strike), new
    candidates for the freed room, and `bars` (names to fetch daily bars for).
@@ -61,7 +71,7 @@ Friday goes in the manifest's `no_weekly` list.
    redeploys up to 1.3x.
 7. Report: what was bought back and why, what was sold, the exposure.
 
-## Friday, 1:30pm Pacific (with the bots)
+## Friday, 1:30pm Pacific (with the bots; Thursday when Friday is a holiday)
 
 The AI settles in the same run as the Skynet bots: follow [BOTS.md](BOTS.md), section "Friday". One routine, one set of
 prices, one `friday.json`, one report. The race's own commands there are `npm run race -- friday-plan` and
