@@ -7,9 +7,9 @@
  *   npm run race -- plan monday|wednesday [--spots f]   # what to quote (puts, covered calls) and which bars to fetch
  *   npm run race -- monday <manifest.json> [--dry-run]
  *   npm run race -- wednesday <manifest.json> [--dry-run]
- *   npm run race -- friday-plan                         # closes to fetch, the review's hindsight closes, the opponent
- *   npm run race -- friday <manifest.json> [--dry-run]  # settle, score the week, grade both sides' trades
- *   npm run race -- review <narrative.json> [--dry-run] # save the Friday review's narrative and its lessons
+ *   npm run race -- friday-plan [--review]              # closes to fetch, the opponent
+ *   npm run race -- friday <manifest.json> [--dry-run]  # settle, score the week (--review also grades both sides' trades)
+ *   npm run race -- review <narrative.json> [--dry-run] # optional: the narrative and lessons for a week run with --review
  *
  *   npm run race -- init --capital 140000 --start 2026-11-02 --opponent Individual --opp-baseline <value>
  *   npm run race -- import-artifact <state.json> <trades.json> <weeks.json> --opp-last <value>   # one-time move from the old dashboard
@@ -238,28 +238,26 @@ async function opponentChains(race: Race) {
   return buildChains(rows);
 }
 
-async function cmdFridayPlan(date: string) {
+async function cmdFridayPlan(date: string, withReview: boolean) {
   const race = await getRace();
   const { state } = await loadState(race);
-  const trades = await loadTrades(race);
-  const chains = await opponentChains(race);
   const from = mondayOf(date);
   const expiring = state.options.filter((o) => o.expiration <= date);
-  const needs = reviewCloseNeeds(trades, chains, race.opponent_account_id ?? "", from, date);
+  const needs = withReview ? reviewCloseNeeds(await loadTrades(race), await opponentChains(race), race.opponent_account_id ?? "", from, date) : [];
   const symbols = [...new Set([...expiring.map((o) => o.symbol), ...state.lots.map((l) => l.symbol), ...needs.map((n) => n.split("@")[0])])].sort();
   const start = new Date(`${date}T12:00:00Z`);
   start.setUTCDate(start.getUTCDate() - 45);
   console.log(JSON.stringify({
     date,
     week: state.current?.week ?? state.week + 1,
-    daily_bars: { symbols, interval: "day", start_time: `${start.toISOString().slice(0, 10)}T00:00:00Z`, why: "official closes for settlement, the stop on shares, and the review's hindsight" },
+    daily_bars: { symbols, interval: "day", start_time: `${start.toISOString().slice(0, 10)}T00:00:00Z`, why: `official closes for settlement and the stop on shares${withReview ? ", and the review's hindsight" : ""}` },
     expiring: expiring.map((o) => `${o.symbol} ${o.strike} ${o.type} ${o.expiration}`),
-    review_closes: needs,
+    review_closes: withReview ? needs : undefined,
     opponent: race.opponent_account_id ? "the opponent account (Individual): get_portfolio total_value and pending_deposits" : null,
   }, null, 2));
 }
 
-async function cmdFriday(path: string, dryRun: boolean) {
+async function cmdFriday(path: string, dryRun: boolean, withReview: boolean) {
   const race = await getRace();
   const { state, version } = await loadState(race);
   const { m, date, bars, spots } = loadManifest(path);
@@ -278,7 +276,14 @@ async function cmdFriday(path: string, dryRun: boolean) {
   const res = run(() => friday(state, { date, closes, bars, opp: m.opp ? { value: m.opp.value, flows: m.opp.flows ?? 0, pending: m.opp.pending } : null }));
   if (provisional.length && res.week) res.week.note = `${res.week.note} Provisional close (last trade) for ${provisional.join(", ")}.`.trim();
 
-  // the review: both sides' trades that finished this week
+  print(res);
+  if (!withReview) {
+    if (dryRun) return console.log("dry run: nothing saved");
+    await save(race, version, res);
+    return console.log("saved");
+  }
+
+  // --review: both sides' trades that finished this week, graded the same way
   const trades = [...(await loadTrades(race)), ...res.trades];
   const chains = await opponentChains(race);
   const from = mondayOf(date);
@@ -291,7 +296,6 @@ async function cmdFriday(path: string, dryRun: boolean) {
   for (const o of state.options.filter((x) => x.expiration <= date)) if (closes[o.symbol] !== undefined) hindsight[`${o.symbol}@${o.expiration}`] = closes[o.symbol];
   const review = buildReview(res.week!.week, from, date, gradeAi(trades, from, date, hindsight), gradeKyle(chains, race.opponent_account_id ?? "", from, date, hindsight), null);
 
-  print(res);
   console.log(`\nReview context (write the narrative from this, then run: npm run race -- review <narrative.json>):`);
   console.log(JSON.stringify({ week: res.week, ai: review.ai, kyle: review.kyle }, null, 2));
   if (dryRun) return console.log("dry run: nothing saved");
@@ -456,9 +460,9 @@ async function main() {
     case "wednesday":
       return cmdWednesday(pos[0], dry);
     case "friday-plan":
-      return cmdFridayPlan(date);
+      return cmdFridayPlan(date, f.review === "true");
     case "friday":
-      return cmdFriday(pos[0], dry);
+      return cmdFriday(pos[0], dry, f.review === "true");
     case "review":
       return cmdReview(pos[0], dry);
     case "init":

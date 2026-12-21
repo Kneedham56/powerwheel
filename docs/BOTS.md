@@ -100,24 +100,32 @@ The backtests buy at Monday's close; a later fill keeps much less of the edge, s
 4. `npm run bots -- wednesday wednesday.json --dry-run`, then without `--dry-run`.
 5. Report: what each put bot bought back (and why), stopped out, or sold.
 
-## Friday, 1:30pm Pacific (after the 1:00pm close)
+## Friday, 1:30pm Pacific (after the 1:00pm close): the bots and the AI
 
-1. `npm run bots -- friday-plan` lists the symbols that need the official close (open options and held shares),
-   with about 45 days of bars (the put bots' floor stop reads a month of closes; a year, plus SPY, when Teemo runs).
-   With Teemo it also lists `puts`: for each put expiring today whose stock closed under its strike, a quote at its
-   own strike and next week's strikes in the window (the decide rule rolls or closes it), and a quote for each put
-   open past today (its mark). Save them in one `puts.json`.
-2. `get_equity_historicals` for those (interval "day", the start time given); note the files. If today's bar is
-   missing for a name, add its last trade price to `spots.json` (it's marked provisional).
-3. Kyle's account: `get_portfolio` for the Individual account (`total_value`, `pending_deposits`), as in RACE.md's
-   Friday step. Deposits or withdrawals Kyle mentioned this week go in `flows`.
-4. Optional: the 13-week T-bill yield in percent (treasury.gov daily rates) as `tbill`: idle cash earns it, as in the
-   backtests.
+One run settles every paper account: the Skynet bots and the AI from the AI-vs-Kyle race ([RACE.md](RACE.md)). They
+share the same prices and the same `friday.json`. There is no written review.
+
+1. Run both plans: `npm run bots -- friday-plan` and `npm run race -- friday-plan`. Each lists the symbols that need the
+   official close (open options and held shares) and a start time. The bots' is about 45 days back (the put bots'
+   floor stop reads a month of closes), or a year, plus SPY, when Teemo runs. With Teemo it also lists `puts`: for
+   each put expiring today whose stock closed under its strike, a quote at its own strike and next week's strikes in
+   the window (the decide rule rolls or closes it), and a quote for each put open past today (its mark). Save them in
+   one `puts.json`.
+2. `get_equity_historicals` for both lists together, each symbol once (batches of 10, interval "day", the earlier of
+   the two start times); note the files. If today's bar is missing for a name, add its last trade price to
+   `spots.json` (it's marked provisional).
+3. Kyle's account: `get_accounts`, then `get_portfolio` for the Individual margin account (`total_value`,
+   `pending_deposits`). Deposits or withdrawals Kyle mentioned this week go in `flows` (deposits positive).
+4. Optional: the 13-week T-bill yield in percent (treasury.gov daily rates) as `tbill`: the bots' idle cash earns it,
+   as in the backtests (the AI's run ignores it).
 5. Write `friday.json`: `{"date": "YYYY-MM-DD", "daily": [...], "spots": "spots.json", "puts": ["puts.json"], "opp": {"value": <total_value>, "flows": 0, "pending": <pending_deposits>}, "tbill": 4.1}`.
-6. `npm run bots -- friday friday.json --dry-run`, then without `--dry-run`. Calls that expire settle at their
-   intrinsic value from the close (as in the backtests), puts under the strike are assigned, assigned shares below
+6. The bots: `npm run bots -- friday friday.json --dry-run`, then without `--dry-run`. Calls that expire settle at
+   their intrinsic value from the close (as in the backtests), puts under the strike are assigned, assigned shares below
    their floor are sold, shares are marked, and the week is scored.
-7. Report: each bot's week and total return, and Kyle's, in percentages.
+7. The AI: `npm run race -- friday friday.json --dry-run`, then without `--dry-run`. It settles what expires at the
+   official close, runs the stop on shares and scores the week.
+8. The two commands are independent: if one prints `REFUSED` or fails, still run the other, and report the failure.
+9. Report: the week and total return of the AI, each bot and Kyle, in percentages, and who's ahead.
 
 ## Setup and changes
 

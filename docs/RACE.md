@@ -61,42 +61,15 @@ Friday goes in the manifest's `no_weekly` list.
    redeploys up to 1.3x.
 7. Report: what was bought back and why, what was sold, the exposure.
 
-## Friday, 1:15pm Pacific (after the 1:00pm close)
+## Friday, 1:30pm Pacific (with the bots)
 
-1. **Sync Kyle's trades first** so the review sees the whole week: follow [SYNC.md](SYNC.md) steps 1 to 5 for the
-   Individual account (the import is idempotent).
-2. `npm run race -- friday-plan`. It lists the `daily_bars` symbols (expiring options, held shares, and the names the
-   review needs a hindsight close for) with a start time, and what expires.
-3. `get_equity_historicals` for those symbols in batches of 10 (interval "day", that start_time); note the files. If
-   today's bar is missing for a name, add its last trade price to `spots.json` (it's marked provisional).
-4. Kyle's account: `get_accounts`, then `get_portfolio` for the Individual margin account. Note `total_value` and
-   `pending_deposits`. Deposits or withdrawals Kyle mentioned this week go in `flows` (deposits positive).
-5. Write `friday.json`: `{"date": "YYYY-MM-DD", "daily": [...], "spots": "spots.json", "opp": {"value": <total_value>, "flows": 0, "pending": <pending_deposits>}}`.
-6. `npm run race -- friday friday.json --dry-run`, then without `--dry-run`. It settles everything expiring at the
-   official close, runs the stop on shares, scores the week and prints the review context: every trade that finished
-   this week on both sides, graded the same way, with hindsight for each early buyback.
-7. **The review.** From the context (and only from it), write `review.json`:
+The AI settles in the same run as the Skynet bots: follow [BOTS.md](BOTS.md), section "Friday". One routine, one set of
+prices, one `friday.json`, one report. The race's own commands there are `npm run race -- friday-plan` and
+`npm run race -- friday friday.json`.
 
-   ```json
-   {
-     "headline": "One sentence: who won the week and why.",
-     "ai_good": ["The AI's best trades and what made them work."],
-     "ai_bad": ["Its worst trades and what went wrong."],
-     "kyle_good": ["Kyle's best trades, e.g. a CSP bought back for 40% in an hour and the money redeployed."],
-     "kyle_bad": ["Kyle's worst, e.g. a covered call sold and bought back at a small loss."],
-     "steal_from_kyle": ["What the AI should copy from Kyle."],
-     "steal_from_ai": ["What Kyle should copy from the AI."],
-     "buybacks": "What this week's early closes say: did buying back beat holding, and was the money redeployed well?",
-     "lessons": [{ "side": "ai", "kind": "rule", "text": "A specific, testable change to propose." }]
-   }
-   ```
-
-   Plain words, short sentences, no em dashes. Name trades by ticker, strike and day. Kyle's side in percentages or
-   per-trade results only, never his account value. `kind` is keep, steal, fix or rule (a proposed rule change).
-   Lessons are proposals; nothing changes a rule until Kyle adopts it.
-8. `npm run race -- review review.json --dry-run`, then without `--dry-run`.
-9. Report: the week's return for both sides and the total, who's ahead, both max drawdowns, the headline, and one
-   lesson.
+There is no weekly written review any more (dropped December 20, 2026). It can still be run by hand: sync Kyle's trades
+([SYNC.md](SYNC.md)), then add `--review` to `friday-plan` and `friday` (it grades both sides' finished trades), and
+save a narrative with `npm run race -- review review.json`.
 
 ## Changing the race
 
