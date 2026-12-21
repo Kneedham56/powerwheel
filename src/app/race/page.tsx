@@ -107,7 +107,7 @@ function GradedTable({ trades }: { trades: GradedTrade[] }) {
   );
 }
 
-/** The Friday review: headline, what each side should steal, and both sides' finished trades graded the same way. */
+/** A written Friday review (AI race weeks through Dec 18, 2026): headline, what each side should steal, and both sides' finished trades graded the same way. */
 function WeekReview({ r }: { r: Review }) {
   const n = r.narrative;
   const side = (title: string, s: Review["ai"], good?: string[], bad?: string[]) => (
@@ -368,7 +368,7 @@ export default async function RacePage({ searchParams }: PageProps<"/race">) {
       <section id="weeks" className="card scroll-mt-4 overflow-x-auto">
         <div className="mb-2 flex items-baseline justify-between">
           <h2 className="font-medium">Weekly detail</h2>
-          <span className="text-xs text-muted">click a week to see its review and trades</span>
+          <span className="text-xs text-muted">click a week to see its trades</span>
         </div>
         <div className="gtable">
           <div className={`ghead ${WEEK_COLS}`}>
@@ -424,7 +424,7 @@ export default async function RacePage({ searchParams }: PageProps<"/race">) {
                 {has ? (
                   <div className="space-y-4">
                     {w.note && <p className="text-xs text-muted">{w.note}</p>}
-                    {r ? <WeekReview r={r} /> : bot ? null : <p className="text-xs text-muted">No written review for this week.</p>}
+                    {r && <WeekReview r={r} />}
                     {ls.length > 0 && (
                       <div>
                         <div className="mb-1 text-xs font-medium text-muted">Lessons (proposals until Kyle adopts them in RULES.md)</div>
@@ -456,7 +456,7 @@ export default async function RacePage({ searchParams }: PageProps<"/race">) {
       <p className="text-xs text-muted">
         The AI&apos;s playbook: {AI.exposure.monday}x exposure after Monday, up to {AI.exposure.wednesday}x after Wednesday (ceiling {AI.exposure.ceiling}x), {pctU(AI.perTicker, 0)} per ticker, a
         Wednesday buyback at {pctU(AI.takeProfit, 0)} captured, stops on assigned shares and covered calls. Full rules in docs/RULES.md section 10. Runs Monday 7:00, Wednesday
-        7:00 and Friday 1:15 Pacific.
+        7:00 and Friday 1:30 Pacific (settled with the bots).
       </p>
       )}
     </div>
