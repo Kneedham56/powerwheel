@@ -1,14 +1,8 @@
 import { openTradeAction } from "@/app/actions";
 import { Flash, PageTitle } from "@/components/ui";
 import { loadAll } from "@/lib/db";
+import { nextExpiry } from "@/lib/market-days";
 import { todayEt } from "@/lib/reports";
-
-/** Next Friday (or today if it's Friday) — the usual weekly expiration. */
-function nextFriday(today: string) {
-  const d = new Date(`${today}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + ((5 - d.getUTCDay() + 7) % 7));
-  return d.toISOString().slice(0, 10);
-}
 
 export default async function NewTradePage({ searchParams }: PageProps<"/trades/new">) {
   const sp = await searchParams;
@@ -66,7 +60,7 @@ export default async function NewTradePage({ searchParams }: PageProps<"/trades/
         </div>
         <div>
           <label className="label">Expiration (options)</label>
-          <input name="expiration" type="date" className="input" defaultValue={nextFriday(today)} />
+          <input name="expiration" type="date" className="input" defaultValue={nextExpiry(today)} />
         </div>
 
         <div>

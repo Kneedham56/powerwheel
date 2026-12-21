@@ -61,8 +61,8 @@ repo; anyone can also run it by hand. The numbers come from [`src/lib/rules.ts`]
    with the expiry and a strike window (`min_strike` to `target_strike`). Always use helper agents for this (a few
    symbols each): for each symbol, call `get_option_instruments` (chain_symbol, expiration_dates = that expiry,
    type put), then `get_option_quotes` for the up to 8 highest strikes at or below `target_strike` (and not below
-   `min_strike`), and return compact rows. Copy `bid_price` as it is (a 0 bid stays 0; the script treats that as no market). If a symbol has no
-   contracts that Friday, use its nearest expiration within 9 days, or skip it. Save every symbol's rows in one
+   `min_strike`), and return compact rows. Copy `bid_price` as it is (a 0 bid stays 0; the script treats that as no market). The expiry is already Thursday when
+   Friday is a market holiday; never change a row's expiry to match the plan. If a symbol has no contracts at that expiry, use its nearest expiration within 9 days, or skip it. Save every symbol's rows in one
    `quotes.json`:
 
    ```json
